@@ -26,6 +26,7 @@ class EpidemicRouter(DTNRouter):
         known = set(peer_ids)
         bundles = local_snapshot if local_snapshot is not None else self.store.all()
         candidates = [b for b in bundles if b.bundle_id not in known]
+        candidates.sort(key=lambda bundle: (bundle.dst != peer_node, bundle.created_at))
         return candidates[: self.max_bundles_per_exchange]
 
 
@@ -50,6 +51,10 @@ def main() -> None:
         socket_timeout=args.socket_timeout,
         max_backoff=args.max_backoff,
         max_parallel_exchanges=args.max_parallel_exchanges,
+        max_bundles_per_exchange=args.max_bundles_per_exchange,
+        max_bytes_per_exchange=args.max_bytes_per_exchange,
+        max_summary_ids=args.max_summary_ids,
+        max_inbound_exchanges=args.max_inbound_exchanges,
         contact_miss_log_interval=args.contact_miss_log_interval,
         success_cooldown=args.success_cooldown,
         discovery_mode=args.discovery_mode,

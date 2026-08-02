@@ -28,6 +28,22 @@ from meshpay.types.transaction import (
 )
 
 
+# Application envelopes only: routers continue to forward ordinary DTN bundles
+# and do not need to know about these values. Four logical payloads keeps the
+# bundle comfortably below the MTU for the current compact transaction format.
+PAYLOAD_BATCH_MAX_ITEMS = 4
+PAYLOAD_BATCH_MAX_BYTES = 8 * 1024
+PAYLOAD_BATCH_FLUSH_SECONDS = 0.10
+# Confirmation is the user-visible completion path. It is batchable for a
+# common destination, but must not wait as long as transfer/signature traffic.
+CONFIRMATION_BATCH_FLUSH_SECONDS = 0.025
+_BATCHABLE_PAYLOAD_TYPES = {
+    "transfer_order",
+    "signed_transfer_order",
+    "confirmation_order",
+}
+
+
 class MeshPayRuntime:
     """Runtime controller for the interactive MeshPay offline demo.
 
@@ -105,6 +121,15 @@ class MeshPayRuntime:
             node.name: node_cmd_lock(node)
             for node in self.nodes
         }
+        self._payload_batch_lock = threading.RLock()
+        self._pending_payload_batches: dict[tuple[str, str, str], list[dict]] = {}
+        self._payload_batch_bytes: dict[tuple[str, str, str], int] = {}
+        self._payload_batch_timers: dict[tuple[str, str, str], threading.Timer] = {}
+        self._control_connection_guard = threading.RLock()
+        self._control_connections: dict[str, tuple[socket.socket, object]] = {}
+        self._control_connection_locks: dict[str, threading.Lock] = {
+            node.name: threading.Lock() for node in self.nodes
+        }
 
     def start(self) -> None:
         self.started_at = time.time()
@@ -118,6 +143,8 @@ class MeshPayRuntime:
         time.sleep(2)
 
     def stop(self) -> None:
+        self.flush_payload_batches()
+        self._close_control_connections()
         self.running = False
         self.flush_payment_log()
         self.stop_delivery_listener()
@@ -531,11 +558,100 @@ class MeshPayRuntime:
         )
 
         for authority in self.authorities:
-            self.inject_payload(
+            self.enqueue_payload(
                 src_name=src_name,
                 dst_name=authority.name,
                 payload=payload,
             )
+
+    def enqueue_payload(self, src_name: str, dst_name: str, payload: dict) -> None:
+        """Queue compatible logical payloads into a short DTN batch.
+
+        A batch is an application envelope addressed to one physical node.  It
+        changes neither routing decisions nor the individual payment objects
+        processed at delivery. Confirmation orders use a much shorter flush
+        interval so recipient acceptance is not delayed behind batch fill.
+        """
+        payload = self.add_routing_hints(payload)
+        payload_type = str(payload.get("type", ""))
+        if payload_type not in _BATCHABLE_PAYLOAD_TYPES:
+            self.inject_payload(src_name, dst_name, payload)
+            return
+
+        payload_size = len(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+        if payload_size > PAYLOAD_BATCH_MAX_BYTES:
+            self.inject_payload(src_name, dst_name, payload)
+            return
+
+        key = (src_name, dst_name, payload_type)
+        flush_now = False
+        with self._payload_batch_lock:
+            queued_bytes = self._payload_batch_bytes.get(key, 0)
+            queued = self._pending_payload_batches.get(key, [])
+            if queued and queued_bytes + payload_size > PAYLOAD_BATCH_MAX_BYTES:
+                flush_now = True
+
+        if flush_now:
+            self._flush_payload_batch(key)
+
+        with self._payload_batch_lock:
+            queued = self._pending_payload_batches.setdefault(key, [])
+            queued.append(payload)
+            self._payload_batch_bytes[key] = self._payload_batch_bytes.get(key, 0) + payload_size
+            if len(queued) == 1:
+                timer = threading.Timer(
+                    self._payload_batch_flush_seconds(payload_type),
+                    self._flush_payload_batch,
+                    args=(key,),
+                )
+                timer.daemon = True
+                self._payload_batch_timers[key] = timer
+                timer.start()
+            if len(queued) >= PAYLOAD_BATCH_MAX_ITEMS:
+                flush_now = True
+
+        if flush_now:
+            self._flush_payload_batch(key)
+
+    @staticmethod
+    def _payload_batch_flush_seconds(payload_type: str) -> float:
+        if payload_type == "confirmation_order":
+            return CONFIRMATION_BATCH_FLUSH_SECONDS
+        return PAYLOAD_BATCH_FLUSH_SECONDS
+
+    def _flush_payload_batch(self, key: tuple[str, str, str]) -> None:
+        with self._payload_batch_lock:
+            payloads = self._pending_payload_batches.pop(key, [])
+            self._payload_batch_bytes.pop(key, None)
+            timer = self._payload_batch_timers.pop(key, None)
+            if timer is not None:
+                timer.cancel()
+
+        if not payloads:
+            return
+        src_name, dst_name, _payload_type = key
+        try:
+            if len(payloads) == 1:
+                self.inject_payload(src_name, dst_name, payloads[0])
+            else:
+                self.inject_payload_batch(src_name, dst_name, payloads)
+        except Exception as exc:
+            self.record_event(
+                {
+                    "event": "payload_batch_injection_error",
+                    "src": src_name,
+                    "dst": dst_name,
+                    "payload_count": len(payloads),
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+            )
+
+    def flush_payload_batches(self) -> None:
+        """Synchronously inject all queued logical payloads before shutdown."""
+        with self._payload_batch_lock:
+            keys = list(self._pending_payload_batches)
+        for key in keys:
+            self._flush_payload_batch(key)
 
     def inject_payload(self, src_name: str, dst_name: str, payload: dict) -> None:
         """Inject one MeshPay payload into the running source DTN daemon.
@@ -603,37 +719,129 @@ class MeshPayRuntime:
             }
         )
 
+    def inject_payload_batch(self, src_name: str, dst_name: str, payloads: list[dict]) -> None:
+        """Inject multiple logical payloads in one application-level bundle."""
+        from dtn.bundle import Bundle
+
+        if len(payloads) < 2:
+            self.inject_payload(src_name, dst_name, payloads[0])
+            return
+
+        batch_payload = {
+            "app": "meshpay.offline",
+            "type": "payload_batch",
+            "data": {"items": payloads},
+        }
+        # Keep the route metadata available to diagnostics and any future
+        # policy code. The outer bundle itself is already addressed to dst.
+        first_hints = payloads[0].get("_meshpay_route")
+        if isinstance(first_hints, dict):
+            batch_payload["_meshpay_route"] = dict(first_hints)
+
+        batch_json = json.dumps(batch_payload, separators=(",", ":"), sort_keys=True)
+        bundle = Bundle.create(
+            src=src_name,
+            dst=dst_name,
+            payload=batch_payload,
+            ttl=self.bundle_ttl,
+        )
+        response = self._send_control_message(
+            src_name,
+            {"type": "inject", "bundle": bundle.to_dict()},
+        )
+        if not response or response.get("type") != "inject_ack":
+            raise RuntimeError(f"invalid DTN batch inject response from {src_name}: {response!r}")
+        if not response.get("stored") and response.get("error"):
+            raise RuntimeError(f"DTN batch inject failed on {src_name}: {response.get('error')}")
+
+        self.record_event(
+            {
+                "event": "payload_batch_injected",
+                "src": src_name,
+                "dst": dst_name,
+                "bundle_id": bundle.bundle_id,
+                "payload_count": len(payloads),
+                "payload_size_bytes": len(batch_json.encode("utf-8")),
+                "injection_mode": "unix_control_socket",
+            }
+        )
+        # Preserve the existing logical-payload accounting used by the funnel
+        # and latency reports.  Several logical events intentionally share one
+        # physical bundle_id.
+        for payload in payloads:
+            data = payload.get("data", {}) if isinstance(payload.get("data"), dict) else {}
+            self.record_event(
+                {
+                    "event": "payload_injected",
+                    "src": src_name,
+                    "dst": dst_name,
+                    "bundle_id": bundle.bundle_id,
+                    "batch_bundle_id": bundle.bundle_id,
+                    "batched": True,
+                    "payload_type": payload.get("type"),
+                    "payload_size_bytes": len(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")),
+                    "sender": data.get("sender") or data.get("s"),
+                    "recipient": data.get("recipient") or data.get("r"),
+                    "amount": data.get("amount") or data.get("a"),
+                    "injection_mode": "unix_control_socket",
+                }
+            )
+
     def _send_control_message(self, node_name: str, message: dict, retries: int = 5) -> dict:
         socket_path = self.control_socket_for(node_name)
-        line = json.dumps(message, separators=(",", ":"), sort_keys=True) + "\n"
+        line = (json.dumps(message, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
         last_error: Optional[Exception] = None
 
-        for attempt in range(retries):
-            try:
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                    conn.settimeout(0.5)
-                    conn.connect(str(socket_path))
-                    conn.sendall(line.encode("utf-8"))
-                    data = b""
-                    while not data.endswith(b"\n"):
-                        chunk = conn.recv(65536)
-                        if not chunk:
-                            break
-                        data += chunk
-                if not data:
-                    return {}
-                return json.loads(data.decode("utf-8"))
-            except (FileNotFoundError, ConnectionRefusedError) as exc:
-                last_error = exc
-                time.sleep(min(0.05 * (attempt + 1), 0.5))
-            except Exception as exc:
-                last_error = exc
-                break
+        lock = self._control_connection_locks.setdefault(node_name, threading.Lock())
+        with lock:
+            for attempt in range(retries):
+                try:
+                    with self._control_connection_guard:
+                        session = self._control_connections.get(node_name)
+                        if session is None:
+                            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                            conn.settimeout(0.5)
+                            conn.connect(str(socket_path))
+                            stream = conn.makefile("rwb")
+                            session = (conn, stream)
+                            self._control_connections[node_name] = session
+                    conn, stream = session
+                    stream.write(line)
+                    stream.flush()
+                    data = stream.readline()
+                    if not data:
+                        raise ConnectionError("DTN control socket closed")
+                    return json.loads(data.decode("utf-8"))
+                except Exception as exc:
+                    last_error = exc
+                    self._drop_control_connection(node_name)
+                    if isinstance(exc, (FileNotFoundError, ConnectionRefusedError)):
+                        time.sleep(min(0.05 * (attempt + 1), 0.5))
+                    elif attempt + 1 >= retries:
+                        break
 
         raise RuntimeError(
             f"could not inject into DTN daemon for {node_name} via {socket_path}: "
             f"{type(last_error).__name__}: {last_error!r}"
         )
+
+    def _drop_control_connection(self, node_name: str) -> None:
+        with self._control_connection_guard:
+            session = self._control_connections.pop(node_name, None)
+        if session is None:
+            return
+        conn, stream = session
+        for resource in (stream, conn):
+            try:
+                resource.close()
+            except Exception:
+                pass
+
+    def _close_control_connections(self) -> None:
+        with self._control_connection_guard:
+            names = list(self._control_connections)
+        for node_name in names:
+            self._drop_control_connection(node_name)
 
     def add_routing_hints(self, payload: dict) -> dict:
         payload = dict(payload)
@@ -793,6 +1001,29 @@ class MeshPayRuntime:
         hops: list | None = None,
         bundle_latency_ms: float | None = None,
     ) -> None:
+        if payload.get("type") == "payload_batch":
+            data = payload.get("data", {})
+            items = data.get("items", []) if isinstance(data, dict) else []
+            if not isinstance(items, list):
+                return
+            self.record_event(
+                {
+                    "event": "payload_batch_delivered",
+                    "node": node.name,
+                    "payload_count": len(items),
+                    "payload_size_bytes": len(json.dumps(payload, sort_keys=True).encode("utf-8")),
+                }
+            )
+            for item in items:
+                if isinstance(item, dict) and item.get("app") == "meshpay.offline":
+                    self.handle_payment_payload(
+                        node,
+                        item,
+                        hops=hops,
+                        bundle_latency_ms=bundle_latency_ms,
+                    )
+            return
+
         try:
             obj = DTNAdapter.from_payload(
                 payload,
@@ -900,7 +1131,7 @@ class MeshPayRuntime:
                 }
             )
 
-            self.inject_payload(
+            self.enqueue_payload(
                 src_name=src_node.name,
                 dst_name=dst,
                 payload=payload,
@@ -946,7 +1177,7 @@ class MeshPayRuntime:
             destinations.discard(src_node.name)
 
             for dst_name in destinations:
-                self.inject_payload(
+                self.enqueue_payload(
                     src_name=src_node.name,
                     dst_name=dst_name,
                     payload=payload,

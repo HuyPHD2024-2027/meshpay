@@ -202,6 +202,7 @@ tests/test_authority_isolation.py
 tests/test_authority_isolation_matrix.py
 tests/test_authority_isolation_metrics.py
 tests/test_authority_isolation_plot.py
+tests/test_payload_batching_and_weight_cache.py
 util/doxify.py
 util/m
 util/versioncheck.py

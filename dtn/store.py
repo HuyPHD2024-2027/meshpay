@@ -83,6 +83,7 @@ class BundleStore:
             "events_written": 0,
             "delivered_written": 0,
         }
+        self.event_counts: dict[str, int] = {}
 
     @property
     def confirmed_order_ids(self) -> set[str]:
@@ -149,15 +150,12 @@ class BundleStore:
             self._prune_expired_unlocked()
             bundles = [b for bid, b in self._bundles.items() if bid not in known]
 
-        def priority(bundle: Bundle) -> tuple[int, int, float]:
-            ptype = self._payload_type(bundle)
-            type_rank = {
-                "confirmation_order": 0,
-                "signed_transfer_order": 1,
-                "transfer_order": 2,
-            }.get(ptype, 3)
+        def priority(bundle: Bundle) -> tuple[int, float]:
+            # Generic DTN scheduling: a bundle already facing its final
+            # destination must not wait behind relay traffic. No MeshPay
+            # payload type is interpreted here.
             dst_rank = 0 if peer_node and bundle.dst == peer_node else 1
-            return type_rank, dst_rank, bundle.created_at
+            return dst_rank, bundle.created_at
 
         if limit is None or len(bundles) <= limit:
             return sorted(bundles, key=priority)
@@ -206,6 +204,8 @@ class BundleStore:
 
         with self._lock:
             self.diagnostics["events_recorded"] += 1
+            event_name = str(event.get("event", "unknown"))
+            self.event_counts[event_name] = self.event_counts.get(event_name, 0) + 1
             if self.max_events > 0:
                 self.events.append(event)
                 if len(self.events) > self.max_events:

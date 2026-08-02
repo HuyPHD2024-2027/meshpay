@@ -111,6 +111,10 @@ class DTNRouter:
         socket_timeout: float = config.DEFAULT_SOCKET_TIMEOUT,
         max_backoff: float = config.DEFAULT_MAX_BACKOFF,
         max_parallel_exchanges: int = config.DEFAULT_MAX_PARALLEL_EXCHANGES,
+        max_bundles_per_exchange: int = config.DEFAULT_MAX_BUNDLES_PER_EXCHANGE,
+        max_bytes_per_exchange: int = config.DEFAULT_MAX_BYTES_PER_EXCHANGE,
+        max_summary_ids: int = config.DEFAULT_MAX_SUMMARY_IDS,
+        max_inbound_exchanges: int = config.DEFAULT_MAX_INBOUND_EXCHANGES,
         contact_miss_log_interval: float = config.DEFAULT_CONTACT_MISS_LOG_INTERVAL,
         success_cooldown: float = config.DEFAULT_SUCCESS_COOLDOWN,
         discovery_mode: str = "adhoc",
@@ -145,7 +149,9 @@ class DTNRouter:
         # Cooldown after an exchange where nothing was transferred.
         self.empty_sync_cooldown: float = config.DEFAULT_EMPTY_SYNC_COOLDOWN
 
-        self.max_bundles_per_exchange  = config.DEFAULT_MAX_BUNDLES_PER_EXCHANGE
+        self.max_bundles_per_exchange  = max(1, int(max_bundles_per_exchange))
+        self.max_bytes_per_exchange    = max(1024, int(max_bytes_per_exchange))
+        self.max_summary_ids           = max(1, int(max_summary_ids))
         self.max_parallel_exchanges    = int(max_parallel_exchanges)
         self.contact_miss_log_interval = float(contact_miss_log_interval)
 
@@ -155,6 +161,27 @@ class DTNRouter:
         self._last_attempt:    Dict[Tuple[str, str, int], float]     = {}
         self._backoff:         Dict[Tuple[str, str, int], float]     = {}
         self._exchange_slots   = threading.BoundedSemaphore(max(1, self.max_parallel_exchanges))
+        self._incoming_exchange_slots = threading.BoundedSemaphore(
+            max(1, int(max_inbound_exchanges))
+        )
+
+        # Persistent outbound TCP sessions. Per-peer exchange serialization is
+        # already enforced by _active_exchanges.
+        self._session_mu = threading.RLock()
+        self._peer_sessions: Dict[Tuple[str, str, int], tuple] = {}
+
+        # Incremental exact peer inventories. Summaries advertise a bounded
+        # delta; bundle acknowledgements make the knowledge authoritative.
+        self._inventory_mu = threading.RLock()
+        self._router_epoch = uuid.uuid4().hex
+        self._peer_epochs: Dict[str, str] = {}
+        self._peer_known_ids: Dict[str, Set[str]] = {}
+        self._announced_local_ids: Dict[str, Set[str]] = {}
+
+        # One persistent daemon -> runtime delivery connection replaces one
+        # Unix connection and handler thread per delivered bundle.
+        self._delivery_mu = threading.RLock()
+        self._delivery_conn: Optional[socket.socket] = None
 
         # ---- logging throttles --------------------------------------------
         self._last_contact_miss_log:   Dict[Tuple[str, str, int], float] = {}
@@ -211,6 +238,28 @@ class DTNRouter:
         event.setdefault("node", self.node)
         self.store.record_event(event)
 
+    def _transport_stats_loop(self) -> None:
+        """Emit one compact aggregate snapshot per minute for auditability."""
+        while self.running:
+            time.sleep(60.0)
+            with self._session_mu:
+                sessions = len(self._peer_sessions)
+            with self._inventory_mu:
+                known_ids = sum(len(ids) for ids in self._peer_known_ids.values())
+            self.log(
+                "transport_stats "
+                + json.dumps(
+                    {
+                        "store_bundles": len(self.store.ids()),
+                        "outbound_sessions": sessions,
+                        "peer_known_ids": known_ids,
+                        "events": dict(self.store.event_counts),
+                    },
+                    separators=(",", ":"),
+                    sort_keys=True,
+                )
+            )
+
     # ------------------------------------------------------------------
     # Wire I/O
     # ------------------------------------------------------------------
@@ -240,6 +289,71 @@ class DTNRouter:
             "type":    "bundle_batch",
             "bundles": [self.bundle_to_wire(b, peer_node) for b in bundles],
         }
+
+    def _bounded_bundles(self, bundles: List[Bundle]) -> List[Bundle]:
+        """Apply both bundle-count and approximate wire-byte contact budgets."""
+        selected: List[Bundle] = []
+        used = 0
+        for bundle in bundles[: self.max_bundles_per_exchange]:
+            estimated = max(1, int(bundle.size_bytes)) + 512
+            if selected and used + estimated > self.max_bytes_per_exchange:
+                break
+            selected.append(bundle)
+            used += estimated
+        return selected
+
+    def _summary_message(
+        self,
+        peer_node: str,
+        local_bundles: List[Bundle],
+        local_ids: Set[str],
+    ) -> dict:
+        """Build a bounded incremental inventory summary for one peer."""
+        with self._inventory_mu:
+            announced = self._announced_local_ids.setdefault(peer_node, set())
+            candidates = [b for b in local_bundles if b.bundle_id not in announced]
+            candidates.sort(key=lambda bundle: bundle.created_at, reverse=True)
+            ids = [b.bundle_id for b in candidates[: self.max_summary_ids]]
+            announced.update(ids)
+            # Do not retain IDs already pruned from the local store forever.
+            if len(announced) > max(len(local_ids) * 2, self.max_summary_ids * 2):
+                announced.intersection_update(local_ids)
+        return {
+            "type": "summary",
+            "node": self.node,
+            "epoch": self._router_epoch,
+            "ids": ids,
+            "store_count": len(local_ids),
+            "summary_complete": len(local_ids) <= len(ids),
+            "routing": self.summary_metadata(),
+        }
+
+    def _observe_peer_inventory(self, peer_node: str, summary: dict) -> Set[str]:
+        """Merge a peer's bounded summary and return cumulative exact knowledge."""
+        epoch = str(summary.get("epoch", "legacy"))
+        ids = {str(bundle_id) for bundle_id in summary.get("ids", [])}
+        with self._inventory_mu:
+            if self._peer_epochs.get(peer_node) != epoch:
+                self._peer_epochs[peer_node] = epoch
+                self._peer_known_ids[peer_node] = set()
+                self._announced_local_ids[peer_node] = set()
+            known = self._peer_known_ids.setdefault(peer_node, set())
+            known.update(ids)
+            return set(known)
+
+    def _remember_peer_has(self, peer_node: str, bundle_ids) -> None:
+        with self._inventory_mu:
+            self._peer_known_ids.setdefault(peer_node, set()).update(
+                str(bundle_id) for bundle_id in bundle_ids if bundle_id
+            )
+
+    @staticmethod
+    def _batch_bundle_ids(batch_data: dict) -> List[str]:
+        return [
+            str(bundle.get("bundle_id"))
+            for bundle in batch_data.get("bundles", [])
+            if isinstance(bundle, dict) and bundle.get("bundle_id")
+        ]
 
     def received_bundle_metadata(self, bundle_data: dict) -> dict:
         meta = bundle_data.get("_routing")
@@ -325,15 +439,9 @@ class DTNRouter:
             "hops":       bundle.hops,
             "size_bytes": bundle.size_bytes,
         })
-        self.log(
-            f"received bundle={bundle.bundle_id} "
-            f"src={bundle.src} dst={bundle.dst} hops={bundle.hops}"
-        )
-
         if bundle.is_delivered_to(self.node):
             if self.store.mark_delivered(bundle, self.node):
                 self._emit_delivery_event(bundle)
-                self.log(f"DELIVERED bundle={bundle.bundle_id} payload={bundle.payload}")
 
         return True
 
@@ -434,40 +542,43 @@ class DTNRouter:
             conn.settimeout(self.socket_timeout)
             reader = conn.makefile("r")
             writer = conn.makefile("w")
-            request, _n = self._recv(reader)
-            if not request:
-                return
+            while self.running:
+                request, _n = self._recv(reader)
+                if not request:
+                    return
 
-            if request.get("type") == "inject":
-                bundle = Bundle.from_dict(request["bundle"])
-                stored = self._remember_control_bundle(bundle)
-                self._send(writer, {
-                    "type": "inject_ack",
-                    "stored": stored,
-                    "bundle_id": bundle.bundle_id,
-                })
+                if request.get("type") == "inject":
+                    bundle = Bundle.from_dict(request["bundle"])
+                    stored = self._remember_control_bundle(bundle)
+                    self._send(writer, {
+                        "type": "inject_ack",
+                        "stored": stored,
+                        "bundle_id": bundle.bundle_id,
+                    })
+                    writer.flush()
+                    continue
+
+                if request.get("type") == "inject_batch":
+                    stored_count = 0
+                    bundle_ids: list[str] = []
+                    for bundle_data in request.get("bundles", []):
+                        bundle = Bundle.from_dict(bundle_data)
+                        if self._remember_control_bundle(bundle, source="control_socket_batch"):
+                            stored_count += 1
+                        bundle_ids.append(bundle.bundle_id)
+                    self._send(writer, {
+                        "type": "inject_batch_ack",
+                        "stored": stored_count,
+                        "received": len(bundle_ids),
+                        "bundle_ids": bundle_ids,
+                    })
+                    writer.flush()
+                    continue
+
+                self._send(writer, {"type": "error", "error": "unsupported control message"})
                 writer.flush()
-                return
-
-            if request.get("type") == "inject_batch":
-                stored_count = 0
-                bundle_ids: list[str] = []
-                for bundle_data in request.get("bundles", []):
-                    bundle = Bundle.from_dict(bundle_data)
-                    if self._remember_control_bundle(bundle, source="control_socket_batch"):
-                        stored_count += 1
-                    bundle_ids.append(bundle.bundle_id)
-                self._send(writer, {
-                    "type": "inject_batch_ack",
-                    "stored": stored_count,
-                    "received": len(bundle_ids),
-                    "bundle_ids": bundle_ids,
-                })
-                writer.flush()
-                return
-
-            self._send(writer, {"type": "error", "error": "unsupported control message"})
-            writer.flush()
+        except socket.timeout:
+            self.record_event({"event": "control_socket_idle_closed"})
         except Exception as exc:
             try:
                 writer = conn.makefile("w")
@@ -483,7 +594,7 @@ class DTNRouter:
                 pass
 
     def _emit_delivery_event(self, bundle: Bundle) -> None:
-        """Send delivered MeshPay payloads to the runtime over a Unix socket."""
+        """Send a delivery event over a reusable Unix-domain connection."""
         if self.delivery_socket is None:
             return
         if not isinstance(bundle.payload, dict):
@@ -501,23 +612,37 @@ class DTNRouter:
             "latency_ms": (time.time() - bundle.created_at) * 1000.0,
             "payload": bundle.payload,
         }
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                conn.settimeout(2.0)
-                conn.connect(str(self.delivery_socket))
-                conn.sendall((json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8"))
-            self.record_event({
-                "event": "delivery_event_sent",
-                "bundle_id": bundle.bundle_id,
-                "delivery_socket": str(self.delivery_socket),
-            })
-        except Exception as exc:
-            self.record_event({
-                "event": "delivery_event_failed",
-                "bundle_id": bundle.bundle_id,
-                "delivery_socket": str(self.delivery_socket),
-                "error": repr(exc),
-            })
+        wire = (json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+        with self._delivery_mu:
+            for attempt in range(2):
+                try:
+                    if self._delivery_conn is None:
+                        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                        conn.settimeout(2.0)
+                        conn.connect(str(self.delivery_socket))
+                        self._delivery_conn = conn
+                    self._delivery_conn.sendall(wire)
+                    self.record_event({
+                        "event": "delivery_event_sent",
+                        "bundle_id": bundle.bundle_id,
+                        "delivery_socket": str(self.delivery_socket),
+                        "persistent": True,
+                    })
+                    return
+                except Exception as exc:
+                    try:
+                        if self._delivery_conn is not None:
+                            self._delivery_conn.close()
+                    except Exception:
+                        pass
+                    self._delivery_conn = None
+                    if attempt == 1:
+                        self.record_event({
+                            "event": "delivery_event_failed",
+                            "bundle_id": bundle.bundle_id,
+                            "delivery_socket": str(self.delivery_socket),
+                            "error": repr(exc),
+                        })
 
     # ------------------------------------------------------------------
     # Exchange backoff
@@ -623,6 +748,14 @@ class DTNRouter:
                 self.log(f"exchange server accept error: {exc!r}")
                 continue
 
+            if not self._incoming_exchange_slots.acquire(blocking=False):
+                self.record_event({
+                    "event": "incoming_exchange_deferred",
+                    "peer_ip": addr[0] if addr else None,
+                    "reason": "max_inbound_exchanges_reached",
+                })
+                conn.close()
+                continue
             threading.Thread(
                 target=self._handle_incoming_exchange,
                 args=(conn, addr),
@@ -637,95 +770,109 @@ class DTNRouter:
     def _handle_incoming_exchange(self, conn: socket.socket, addr) -> None:
         """Server-side pipelined exchange.
 
-        Protocol:
+        One TCP contact can carry many exchanges. Protocol per exchange:
             client → opening_summary  (ids + routing metadata)
             server → opening_summary  (ids + routing metadata) + bundle_batch
-            client → bundle_batch
+            client → bundle_batch (+ acknowledgement for server batch)
+            server → acknowledgement for client batch
         """
-        sent_bytes = received_bytes = 0
+        peer_node: str | None = None
         try:
             conn.settimeout(self.socket_timeout)
             reader = conn.makefile("r")
             writer = conn.makefile("w")
+            while self.running:
+                sent_bytes = received_bytes = 0
+                request, n = self._recv(reader)
+                received_bytes += n
+                if not request:
+                    return
 
-            # 1. Receive client summary, or a local injection request.
-            request, n = self._recv(reader)
-            received_bytes += n
-            if not request:
-                return
+                # Backward-compatible localhost injection path.
+                if request.get("type") == "inject":
+                    try:
+                        bundle = Bundle.from_dict(request["bundle"])
+                        stored = self.remember_bundle(bundle)
+                        sent_bytes += self._send(writer, {"type": "inject_ack", "stored": stored})
+                        writer.flush()
+                    except Exception as exc:
+                        sent_bytes += self._send(writer, {"type": "inject_ack", "stored": False, "error": repr(exc)})
+                        writer.flush()
+                    return
 
-            # In a file-free store, external --inject commands cannot write a
-            # bundle JSON file for the daemon to discover.  Injection therefore
-            # becomes a small localhost control message to the running daemon.
-            if request.get("type") == "inject":
-                try:
-                    bundle = Bundle.from_dict(request["bundle"])
-                    stored = self.remember_bundle(bundle)
-                    self.record_event({
-                        "event": "created" if stored else "inject_duplicate",
-                        "bundle_id": bundle.bundle_id,
-                        "src": bundle.src,
-                        "dst": bundle.dst,
-                        "size_bytes": bundle.size_bytes,
-                        "payload": bundle.payload,
-                    })
-                    sent_bytes += self._send(writer, {"type": "inject_ack", "stored": stored})
-                    writer.flush()
-                except Exception as exc:
-                    sent_bytes += self._send(writer, {"type": "inject_ack", "stored": False, "error": repr(exc)})
-                    writer.flush()
-                return
+                if request.get("type") != "summary":
+                    return
 
-            if request.get("type") != "summary":
-                return
+                peer_node = str(request["node"])
+                peer_ids = self._observe_peer_inventory(peer_node, request)
+                self.observe_peer_summary(peer_node, request)
 
-            peer_node = request["node"]
-            peer_ids: Set[str] = set(request["ids"])
-            self.observe_peer_summary(peer_node, request)
-            self.log(f"contact from peer={peer_node} ip={addr[0]}")
+                local_bundles, local_ids = self.store.snapshot()
+                bundles_for_peer = self._bounded_bundles(
+                    self.select_bundles_for_peer(
+                        peer_ids, peer_node, local_snapshot=local_bundles
+                    )
+                )
 
-            # 2. Snapshot store once — used for both id list and bundle selection.
-            local_bundles, local_ids = self.store.snapshot()
-            bundles_for_peer = self.select_bundles_for_peer(
-                peer_ids, peer_node, local_snapshot=local_bundles
-            )
+                sent_bytes += self._send(
+                    writer,
+                    self._summary_message(peer_node, local_bundles, local_ids),
+                )
+                sent_bytes += self._send(
+                    writer,
+                    self._bundles_to_batch(bundles_for_peer, peer_node),
+                )
+                writer.flush()
 
-            # 3. Send summary + bundle batch in one flush (pipelined).
-            sent_bytes += self._send(writer, {
-                "type":    "summary",
-                "node":    self.node,
-                "ids":     list(local_ids),
-                "routing": self.summary_metadata(),
-            })
-            sent_bytes += self._send(writer, self._bundles_to_batch(bundles_for_peer, peer_node))
-            writer.flush()
+                batch_data, n = self._recv(reader)
+                received_bytes += n
+                if not batch_data:
+                    return
+                self._remember_peer_has(peer_node, batch_data.get("ack_ids", []))
+                received_count = self._process_incoming_batch(batch_data, peer_node)
+                received_ids = self._batch_bundle_ids(batch_data)
 
-            # 4. Receive client bundle batch.
-            batch_data, n = self._recv(reader)
-            received_bytes += n
-            received_count = self._process_incoming_batch(batch_data, peer_node)
+                sent_bytes += self._send(writer, {
+                    "type": "exchange_ack",
+                    "ids": received_ids,
+                })
+                writer.flush()
 
-            sent_count = len(bundles_for_peer)
-            self.exchange_completed(
-                peer_node=peer_node,
-                sent_bundles=bundles_for_peer,
-                received_count=received_count,
-                sent_count=sent_count,
-            )
-            self.record_event({
-                "event":          "incoming_exchange",
-                "peer":           peer_node,
-                "peer_ip":        addr[0],
-                "sent":           sent_count,
-                "received":       received_count,
-                "sent_bytes":     sent_bytes,
-                "received_bytes": received_bytes,
-                "local_bundle_count": len(local_bundles),
-                "local_id_count": len(local_ids),
-                "peer_id_count": len(peer_ids),
-                "store_diagnostics": dict(self.store.diagnostics),
-            })
+                sent_count = len(bundles_for_peer)
+                self.exchange_completed(
+                    peer_node=peer_node,
+                    sent_bundles=bundles_for_peer,
+                    received_count=received_count,
+                    sent_count=sent_count,
+                )
+                self.record_event({
+                    "event": "incoming_exchange",
+                    "peer": peer_node,
+                    "peer_ip": addr[0],
+                    "sent": sent_count,
+                    "received": received_count,
+                    "sent_bytes": sent_bytes,
+                    "received_bytes": received_bytes,
+                    "local_bundle_count": len(local_bundles),
+                    "local_id_count": len(local_ids),
+                    "peer_id_count": len(peer_ids),
+                    "persistent": True,
+                    "store_diagnostics": dict(self.store.diagnostics),
+                })
 
+        except socket.timeout as exc:
+            if peer_node is not None:
+                self.record_event({
+                    "event": "incoming_session_idle_closed",
+                    "peer": peer_node,
+                    "peer_ip": addr[0] if addr else None,
+                })
+            else:
+                self.record_event({
+                    "event": "incoming_contact_missed",
+                    "peer_ip": addr[0] if addr else None,
+                    "error": repr(exc),
+                })
         except Exception as exc:
             if self._is_expected_contact_failure(exc):
                 self.record_event({
@@ -740,6 +887,10 @@ class DTNRouter:
                 conn.close()
             except Exception:
                 pass
+            try:
+                self._incoming_exchange_slots.release()
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------
     # TCP exchange client
@@ -752,6 +903,31 @@ class DTNRouter:
         if isinstance(exc, OSError) and getattr(exc, "errno", None) in {101, 113}:
             return True  # 101: Network unreachable  113: No route to host
         return False
+
+    def _peer_session(self, peer_node: str, peer_ip: str, peer_port: int):
+        key = (peer_node, peer_ip, peer_port)
+        with self._session_mu:
+            existing = self._peer_sessions.get(key)
+            if existing is not None:
+                return existing
+            conn = socket.create_connection((peer_ip, peer_port), timeout=self.connect_timeout)
+            conn.settimeout(self.socket_timeout)
+            session = (conn, conn.makefile("r"), conn.makefile("w"))
+            self._peer_sessions[key] = session
+            return session
+
+    def _drop_peer_session(self, peer_node: str, peer_ip: str, peer_port: int) -> None:
+        key = (peer_node, peer_ip, peer_port)
+        with self._session_mu:
+            session = self._peer_sessions.pop(key, None)
+        if session is None:
+            return
+        conn, reader, writer = session
+        for resource in (writer, reader, conn):
+            try:
+                resource.close()
+            except Exception:
+                pass
 
     def exchange_with_peer(
         self,
@@ -790,32 +966,26 @@ class DTNRouter:
                 })
                 return
 
-            conn = socket.create_connection((peer_ip, peer_port), timeout=self.connect_timeout)
-            conn.settimeout(self.socket_timeout)
-            reader = conn.makefile("r")
-            writer = conn.makefile("w")
+            conn, reader, writer = self._peer_session(peer_node, peer_ip, peer_port)
             sent_bytes = received_bytes = 0
 
             # 1. Snapshot for our id list (used in the opening summary).
-            _local_bundles, local_ids = self.store.snapshot()
-            routing_meta = self.summary_metadata()
+            local_bundles, local_ids = self.store.snapshot()
 
             # 2. Send opening summary immediately (don't wait for server reply).
-            sent_bytes += self._send(writer, {
-                "type":    "summary",
-                "node":    self.node,
-                "ids":     list(local_ids),
-                "routing": routing_meta,
-            })
+            sent_bytes += self._send(
+                writer,
+                self._summary_message(peer_node, local_bundles, local_ids),
+            )
             writer.flush()
 
             # 3. Receive server opening summary.
             response, n = self._recv(reader)
             received_bytes += n
             if not response:
-                return
+                raise ConnectionError("peer closed persistent exchange session")
 
-            peer_ids: Set[str] = set(response["ids"])
+            peer_ids = self._observe_peer_inventory(peer_node, response)
             self.observe_peer_summary(peer_node, response)
 
             # 4. Receive server bundle batch.
@@ -825,9 +995,19 @@ class DTNRouter:
 
             # 5. Select bundles WITHOUT local_snapshot so the store is rescanned
             #    and bundles received in step 4 are visible for forwarding here.
-            bundles_for_peer = self.select_bundles_for_peer(peer_ids, peer_node)
-            sent_bytes += self._send(writer, self._bundles_to_batch(bundles_for_peer, peer_node))
+            bundles_for_peer = self._bounded_bundles(
+                self.select_bundles_for_peer(peer_ids, peer_node)
+            )
+            outgoing_batch = self._bundles_to_batch(bundles_for_peer, peer_node)
+            outgoing_batch["ack_ids"] = self._batch_bundle_ids(batch_data)
+            sent_bytes += self._send(writer, outgoing_batch)
             writer.flush()
+
+            ack, n = self._recv(reader)
+            received_bytes += n
+            if ack.get("type") != "exchange_ack":
+                raise ConnectionError(f"invalid exchange acknowledgement: {ack!r}")
+            self._remember_peer_has(peer_node, ack.get("ids", []))
 
             sent_count = len(bundles_for_peer)
 
@@ -853,13 +1033,25 @@ class DTNRouter:
                 "peer_id_count": len(peer_ids),
                 "store_diagnostics": dict(self.store.diagnostics),
             })
-            if sent_count > 0 or received_count > 0:
-                self.log(
-                    f"exchanged with peer={peer_node} ip={peer_ip} "
-                    f"sent={sent_count} received={received_count}"
-                )
             success = True
 
+        except ConnectionError as exc:
+            if str(exc) == "peer closed persistent exchange session":
+                self.record_event({
+                    "event": "peer_session_closed",
+                    "peer": peer_node,
+                    "peer_ip": peer_ip,
+                    "peer_port": peer_port,
+                })
+            else:
+                self.record_event({
+                    "event": "exchange_failed",
+                    "peer": peer_node,
+                    "peer_ip": peer_ip,
+                    "peer_port": peer_port,
+                    "error": repr(exc),
+                })
+                self.log(f"exchange_failed peer={peer_node} ip={peer_ip} error={exc!r}")
         except Exception as exc:
             if self._is_expected_contact_failure(exc):
                 self.record_event({
@@ -881,6 +1073,8 @@ class DTNRouter:
                 self.log(f"exchange_failed peer={peer_node} ip={peer_ip} error={exc!r}")
 
         finally:
+            if not success and conn is not None:
+                self._drop_peer_session(peer_node, peer_ip, peer_port)
             self._finish_exchange_attempt(
                 peer_node, peer_ip, peer_port,
                 success=success,
@@ -893,11 +1087,6 @@ class DTNRouter:
                     self._exchange_slots.release()
                 except Exception:
                     pass
-            try:
-                if conn is not None:
-                    conn.close()
-            except Exception:
-                pass
 
     def _maybe_log_contact_miss(
         self,
@@ -1250,9 +1439,30 @@ class DTNRouter:
             backoff = self._backoff.get(key, self.discovery_interval)
             return max(0.0, backoff - (now - last))
 
+    def _mesh_direct_destination_peers(self) -> Set[str]:
+        """Return reachable peers that are final destinations of local bundles."""
+        reachable = set(self.mesh_reachable_peers)
+        with self._inventory_mu:
+            known_by_peer = {
+                peer: set(self._peer_known_ids.get(peer, set()))
+                for peer in reachable
+            }
+        return {
+            bundle.dst
+            for bundle in self.store.all()
+            if bundle.dst in reachable
+            and bundle.bundle_id not in known_by_peer.get(bundle.dst, set())
+        }
+
     def _schedule_mesh_exchanges(self) -> None:
         self._prune_mesh_reachable_peers()
-        candidates = sorted(self.mesh_reachable_peers)
+        direct_peers = self._mesh_direct_destination_peers()
+        ordinary = sorted(set(self.mesh_reachable_peers) - direct_peers)
+        candidates = sorted(direct_peers) + ordinary
+        if direct_peers:
+            # Direct work is intentionally reconsidered from the head on every
+            # wake-up; ordinary peers retain round-robin behavior otherwise.
+            self._mesh_exchange_cursor = 0
         if not candidates:
             return
 
@@ -1263,6 +1473,7 @@ class DTNRouter:
             inspected += 1
 
             peer_ip, peer_port, _ = self.mesh_reachable_peers[peer_node]
+            direct = peer_node in direct_peers
 
             # Check empty-sync status first — this may set the symmetry bypass
             # flag if new bundles have arrived since the last empty exchange.
@@ -1272,19 +1483,26 @@ class DTNRouter:
             if bypass_symmetry:
                 self._mesh_bypass_symmetry.discard(peer_node)
 
-            if self.node >= peer_node and not bypass_symmetry:
+            if self.node >= peer_node and not bypass_symmetry and not direct:
                 self.record_event({"event": "mesh_exchange_skipped_symmetry", "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port})
                 continue
 
-            if self._mesh_exchange_backoff_remaining(peer_node, peer_ip, peer_port) > 0.0:
+            if not direct and self._mesh_exchange_backoff_remaining(peer_node, peer_ip, peer_port) > 0.0:
                 self.record_event({"event": "mesh_exchange_skipped_backoff", "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port})
                 continue
 
-            if empty_remaining > 0.0:
+            if empty_remaining > 0.0 and not direct:
                 self.record_event({"event": "mesh_exchange_skipped_no_work", "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port})
                 continue
 
-            self.record_event({"event": "mesh_exchange_scheduled", "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port, "bypass_symmetry": bypass_symmetry})
+            self.record_event({
+                "event": "mesh_exchange_scheduled_direct" if direct else "mesh_exchange_scheduled",
+                "peer": peer_node,
+                "peer_ip": peer_ip,
+                "peer_port": peer_port,
+                "bypass_symmetry": bypass_symmetry,
+                "direct_destination": direct,
+            })
             jitter = random.uniform(0.0, 0.5)
             threading.Timer(jitter, self._start_exchange_thread, args=(peer_node, peer_ip, peer_port, False)).start()
             scheduled += 1
@@ -1386,6 +1604,7 @@ class DTNRouter:
 
     def run(self) -> None:
         threading.Thread(target=self.tcp_server, daemon=True).start()
+        threading.Thread(target=self._transport_stats_loop, daemon=True).start()
         if self.control_socket is not None:
             threading.Thread(target=self._control_socket_server, daemon=True).start()
         self.log(f"discovery_mode={self.discovery_mode}")
@@ -1471,6 +1690,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--socket-timeout",           type=float, default=config.DEFAULT_SOCKET_TIMEOUT)
     parser.add_argument("--max-backoff",              type=float, default=config.DEFAULT_MAX_BACKOFF)
     parser.add_argument("--max-parallel-exchanges",   type=int,   default=config.DEFAULT_MAX_PARALLEL_EXCHANGES)
+    parser.add_argument("--max-bundles-per-exchange", type=int, default=config.DEFAULT_MAX_BUNDLES_PER_EXCHANGE)
+    parser.add_argument("--max-bytes-per-exchange", type=int, default=config.DEFAULT_MAX_BYTES_PER_EXCHANGE)
+    parser.add_argument("--max-summary-ids", type=int, default=config.DEFAULT_MAX_SUMMARY_IDS)
+    parser.add_argument("--max-inbound-exchanges", type=int, default=config.DEFAULT_MAX_INBOUND_EXCHANGES)
     parser.add_argument("--contact-miss-log-interval",type=float, default=config.DEFAULT_CONTACT_MISS_LOG_INTERVAL)
     parser.add_argument("--success-cooldown",         type=float, default=config.DEFAULT_SUCCESS_COOLDOWN)
     parser.add_argument("--control-socket", help="Unix-domain socket for runtime -> daemon bundle injection.")

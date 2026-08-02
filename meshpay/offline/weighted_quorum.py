@@ -6,7 +6,7 @@ import fcntl
 import json
 import math
 import os
-from contextlib import contextmanager
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable
@@ -29,7 +29,16 @@ class WeightSnapshot:
 
 
 class WeightRegistry:
-    """Persist weighted-quorum epochs with process-safe, idempotent updates."""
+    """Run-local cache of durable weighted-quorum epoch snapshots.
+
+    The active epoch is immutable for certificate validation.  Keeping that
+    snapshot in memory avoids a lock, JSON rewrite, and ``fsync`` on every
+    delivered vote.  The registry is persisted when an epoch rolls over, which
+    is the only point at which the snapshot changes.
+    """
+
+    _cache_lock = threading.RLock()
+    _state_cache: dict[str, dict] = {}
 
     def __init__(
         self,
@@ -51,7 +60,8 @@ class WeightRegistry:
             raise ValueError("max voting power share must be in (0, 1]")
 
     def initialize(self) -> WeightSnapshot:
-        with self._locked_state() as state:
+        with self._cache_lock:
+            state = self._state()
             self._validate_configuration(state)
             return self._snapshot(state)
 
@@ -59,7 +69,8 @@ class WeightRegistry:
         return self.initialize()
 
     def snapshot_for_epoch(self, epoch: int) -> WeightSnapshot | None:
-        with self._locked_state() as state:
+        with self._cache_lock:
+            state = self._state()
             self._validate_configuration(state)
             raw = state["snapshots"].get(str(int(epoch)))
             return self._snapshot_from_raw(raw) if raw else None
@@ -70,7 +81,8 @@ class WeightRegistry:
         if not unique_signers or any(signer not in self.committee for signer in unique_signers):
             raise ValueError("finalization signers must be committee members")
 
-        with self._locked_state() as state:
+        with self._cache_lock:
+            state = self._state()
             self._validate_configuration(state)
             if order_id in state["finalized_order_ids"]:
                 return self._snapshot(state)
@@ -88,22 +100,51 @@ class WeightRegistry:
                 state["current_epoch"] += 1
                 snapshot = self._make_snapshot(state)
                 state["snapshots"][str(state["current_epoch"])] = snapshot
+                # Epoch snapshots are certificate inputs, so make the new one
+                # durable atomically.  Active-epoch rewards remain in memory
+                # until the next rollover instead of rewriting the registry on
+                # every finalized payment.
+                self._persist(state)
 
             return self._snapshot(state)
 
     def authority_stats(self, authority: str) -> tuple[int, int]:
-        snapshot = self.current_snapshot()
-        with self._locked_state() as state:
+        with self._cache_lock:
+            state = self._state()
+            self._validate_configuration(state)
+            snapshot = self._snapshot(state)
             return int(state["tx_counts"].get(authority, 0)), snapshot.weight_for(authority)
 
-    @contextmanager
-    def _locked_state(self):
+    def _cache_key(self) -> str:
+        return str(self.path.resolve())
+
+    def _state(self) -> dict:
+        key = self._cache_key()
+        state = self._state_cache.get(key)
+        if state is None:
+            state = self._load_or_create()
+            self._state_cache[key] = state
+        return state
+
+    def _load_or_create(self) -> dict:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock = self.lock_path.open("a+", encoding="utf-8")
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         try:
             state = self._read_or_create()
-            yield state
+            self._validate_configuration(state)
+            if not self.path.exists():
+                self._write(state)
+            return state
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            lock.close()
+
+    def _persist(self, state: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock = self.lock_path.open("a+", encoding="utf-8")
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
             self._write(state)
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)

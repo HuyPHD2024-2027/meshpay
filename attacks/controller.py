@@ -176,7 +176,13 @@ class BenchmarkAttack:
             return None
         installed = bool((self._isolation_installation or {}).get("install_success", not self.targets))
         cleaned = bool(self._isolation_cleanup.get("cleanup_success"))
-        return installed and cleaned and self._isolation_selection is not None
+        # A cut can only be interpreted as an isolation attack if the selected
+        # authority was reachable before rules were installed.  Otherwise a
+        # sparse or mobile topology has already partitioned the experiment and
+        # zero confirmations must not be attributed to the attack.
+        pre_probe = self._connectivity_probes.get("pre") or {}
+        pre_reachable = int(pre_probe.get("succeeded", 0)) > 0
+        return installed and cleaned and pre_reachable and self._isolation_selection is not None
 
     def write_metadata(self) -> None:
         self.log_dir.mkdir(parents=True, exist_ok=True)
@@ -305,6 +311,19 @@ class BenchmarkAttack:
                 snapshot.committee, snapshot.weights, self.isolation_reachable_power, self.seed,
             )
             self.target_names = list(selection["isolated_authorities"])
+
+        # Authority-isolation experiments model the protocol's tolerated fault
+        # regime.  The isolated set must be strictly smaller than N / 3, so a
+        # strict >2/3 quorum remains reachable.  Enforce this against the live
+        # committee because weighted epochs can change the selected subset.
+        isolated_count = len(selection["isolated_authorities"])
+        committee_size = len(snapshot.committee)
+        if isolated_count * 3 >= committee_size:
+            raise ValueError(
+                "authority isolation requires f < N/3: "
+                f"selected {isolated_count} of {committee_size} authorities; "
+                "increase --isolation-reachable-power or select fewer --isolation-targets"
+            )
         selection["pre_attack_weight_epoch"] = snapshot.epoch
         selection["pre_attack_weight_snapshot"] = {
             "epoch": snapshot.epoch,

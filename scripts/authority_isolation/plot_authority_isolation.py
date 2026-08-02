@@ -102,6 +102,56 @@ def _style(ax) -> None:
     ax.spines[["top", "right"]].set_visible(False)
 
 
+def _phase_bins(
+    attack_start: float,
+    attack_stop: float,
+    traffic_end: float,
+    width: float,
+) -> list[tuple[float, float, str]]:
+    """Return full, non-overlapping bins that never cross phase boundaries."""
+    bins: list[tuple[float, float, str]] = []
+    for phase, phase_start, phase_end in (
+        ("before", 0.0, attack_start),
+        ("during", attack_start, attack_stop),
+        ("after", attack_stop, traffic_end),
+    ):
+        start = phase_start
+        while start + width <= phase_end + 1e-9:
+            bins.append((start, start + width, phase))
+            start += width
+    return bins
+
+
+def _timeline_bins(
+    benchmark: dict,
+    traffic_end: float,
+    width: float,
+) -> list[tuple[float, float, str]]:
+    """Return attack-aware bins, or continuous bins for a no-attack run."""
+    attack_name = str(benchmark.get("config", {}).get(
+        "attack", benchmark.get("attack", {}).get("attack", "none"),
+    ))
+    if attack_name == "authority-isolation":
+        attack_start, attack_stop = configured_attack_window(benchmark)
+        return _phase_bins(attack_start, attack_stop, traffic_end, width)
+
+    bins: list[tuple[float, float, str]] = []
+    start = 0.0
+    while start + width <= traffic_end + 1e-9:
+        bins.append((start, start + width, "no_attack"))
+        start += width
+    return bins
+
+
+def _percentile(values: list[float], probability: float) -> float:
+    """Return a deterministic nearest-rank percentile."""
+    if not values:
+        return math.nan
+    ordered = sorted(values)
+    index = max(0, min(len(ordered) - 1, math.ceil(probability * len(ordered)) - 1))
+    return ordered[index]
+
+
 def attack_schematic(output: Path) -> None:
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(9, 3.8))
@@ -139,96 +189,346 @@ def primary_threshold(rows: list[dict], output: Path) -> None:
             ax.plot(x, y, marker="o", label=routing, color=ROUTING_COLORS.get(routing))
             ax.fill_between(x, low, high, alpha=0.18, color=ROUTING_COLORS.get(routing))
         ax.axvline(2 / 3, ls="--", color="black", label="strict 2/3 boundary")
-        ax.set_title(title); ax.set_xlabel("Actual reachable voting power"); _style(ax)
+        ax.set_xlabel("Actual reachable voting power"); _style(ax)
     axes[0].set_ylabel("Rate (%)"); axes[-1].legend(fontsize=8)
     _save(fig, output, "primary_threshold")
 
 
-def representative_run(rows: list[dict]) -> tuple[dict, dict] | None:
-    candidates = []
+def representative_runs(rows: list[dict]) -> dict[str, tuple[dict, dict]]:
+    """Choose one comparable f < N/3 authority-isolation run for each router."""
+    candidates: dict[str, list[tuple[float, str, dict, dict]]] = defaultdict(list)
     for row in rows:
+        if row.get("run_valid") is False:
+            continue
         run_dir = Path(str(row.get("run_dir", "")))
         benchmark = load_json(run_dir / "benchmark.json", {})
         if benchmark.get("payment_metrics", {}).get("time_bins_10s"):
-            distance = abs(float(row.get("actual_reachable_power", 1.0)) - 0.60)
-            candidates.append((distance, str(run_dir), row, benchmark))
-    if not candidates:
-        return None
-    _distance, _path, row, benchmark = min(candidates)
-    return row, benchmark
-
-
-def progress_timeline(rows: list[dict], output: Path) -> None:
-    import matplotlib.pyplot as plt
-    selected = representative_run(rows)
-    if not selected:
-        return
-    row, benchmark = selected
-    bins = benchmark["payment_metrics"]["time_bins_10s"]
-    write_csv(output / "progress_timeline.csv", bins)
-    attack = benchmark.get("attack", {})
-    start = benchmark.get("timing", {}).get("started_at", bins[0]["start"])
-    attack_start = next((event.get("time") for event in load_jsonl(Path(row["run_dir"]) / "payment.log") if event.get("event") == "attack_started"), None)
-    attack_stop = next((event.get("time") for event in load_jsonl(Path(row["run_dir"]) / "payment.log") if event.get("event") == "attack_stopped"), None)
-    x = [(item["start"] + item["end"]) / 2 - start for item in bins]
-    fig, ax = plt.subplots(figsize=(9, 4)); latency = ax.twinx()
-    ax.step(x, [item["confirmed_tps"] for item in bins], where="mid", color="#0072B2", label="Confirmed TPS")
-    latency.plot(x, [item["time_to_quorum_ms_p50"] / 1000 if item["time_to_quorum_ms_p50"] is not None else math.nan for item in bins], "o-", color="#E69F00", label="p50 TTQ")
-    latency.plot(x, [item["time_to_quorum_ms_p95"] / 1000 if item["time_to_quorum_ms_p95"] is not None else math.nan for item in bins], "s--", color="#D55E00", label="p95 TTQ")
-    if attack_start is not None and attack_stop is not None:
-        ax.axvspan(attack_start - start, attack_stop - start, color="gray", alpha=0.25)
-    ax.set(xlabel="Time since traffic start (s)", ylabel="Confirmation TPS")
-    latency.set_ylabel("Time to quorum (s)"); _style(ax)
-    ax.legend(loc="upper left"); latency.legend(loc="upper right")
-    _save(fig, output, "progress_timeline")
-
-
-def network_timeline(rows: list[dict], output: Path) -> None:
-    import matplotlib.pyplot as plt
-    selected = representative_run(rows)
-    if not selected:
-        return
-    row, benchmark = selected
-    raw = load_jsonl(Path(row["run_dir"]) / "network_raw.jsonl")
-    isolated = set(benchmark.get("attack", {}).get("targets", []))
-    samples: dict[str, list[dict]] = defaultdict(list)
-    for item in raw:
-        samples[str(item.get("node"))].append(item)
-    out = []
-    for node, values in samples.items():
-        values.sort(key=lambda item: float(item.get("time", 0)))
-        role = "isolated authorities" if node in isolated and node.startswith("auth") else ("reachable authorities" if node.startswith("auth") else "clients/relays")
-        for first, last in zip(values, values[1:]):
-            duration = float(last["time"]) - float(first["time"])
-            if duration <= 0:
+            authority_count = int(benchmark.get("config", {}).get("authorities", 0))
+            isolated_count = len(benchmark.get("attack", {}).get("targets", []))
+            if authority_count < 1 or isolated_count * 3 >= authority_count:
                 continue
-            out.append({"time": float(last["time"]), "role": role,
-                        "tx_bytes_per_second": max(int(last["tx_bytes"]) - int(first["tx_bytes"]), 0) / duration,
-                        "rx_bytes_per_second": max(int(last["rx_bytes"]) - int(first["rx_bytes"]), 0) / duration})
+            target_reachable_power = 1.0 - 1.0 / authority_count
+            distance = abs(float(row.get("actual_reachable_power", 1.0)) - target_reachable_power)
+            routing = str(row.get("param.routing", "unknown"))
+            candidates[routing].append((distance, str(run_dir), row, benchmark))
+    return {
+        routing: (row, benchmark)
+        for routing, options in candidates.items()
+        for _distance, _path, row, benchmark in [min(options)]
+    }
+
+
+def valid_isolation_runs(rows: list[dict]) -> list[tuple[dict, dict]]:
+    """Return successful authority-isolation runs that retain f < N/3."""
+    selected = []
+    for row in rows:
+        if row.get("exit_code") not in {None, 0}:
+            continue
+        if row.get("run_valid") is False:
+            continue
+        benchmark = load_json(Path(str(row.get("run_dir", ""))) / "benchmark.json", {})
+        authority_count = int(benchmark.get("config", {}).get("authorities", 0))
+        isolated_count = len(benchmark.get("attack", {}).get("targets", []))
+        if authority_count > 0 and isolated_count * 3 < authority_count:
+            selected.append((row, benchmark))
+    return selected
+
+
+def configured_attack_window(benchmark: dict) -> tuple[float, float]:
+    """Use the requested attack duration, not scheduler-delayed event timestamps."""
+    config = benchmark.get("config", {})
+    attack = benchmark.get("attack", {})
+    start = float(attack.get("tpre", config.get("attack_tpre", 0.0)))
+    duration = float(attack.get("tatk", config.get("attack_tatk", 0.0)))
+    return start, start + duration
+
+
+def _draw_configured_attack(ax, benchmark: dict) -> None:
+    attack_name = str(benchmark.get("config", {}).get(
+        "attack", benchmark.get("attack", {}).get("attack", "none"),
+    ))
+    if attack_name != "authority-isolation":
+        return
+    attack_start, attack_stop = configured_attack_window(benchmark)
+    ax.axvspan(attack_start, attack_stop, color="#BDBDBD", alpha=0.35, label="Isolation window", zorder=0)
+    ax.axvline(attack_start, color="#757575", linestyle="--", linewidth=0.8, alpha=0.6)
+    ax.axvline(attack_stop, color="#757575", linestyle="--", linewidth=0.8, alpha=0.6)
+    ax.text((attack_start + attack_stop) / 2, 0.95, f"Authority isolation ({attack_stop - attack_start:.0f}s)",
+            transform=ax.get_xaxis_transform(), ha="center", va="top", fontsize=9, fontweight="bold",
+            bbox={"facecolor": "white", "edgecolor": "#9E9E9E", "alpha": 0.85, "pad": 2})
+
+
+def confirmation_tps_timeline(rows: list[dict], output: Path) -> None:
+    """Plot phase-safe 20-second confirmation TPS without boundary smoothing."""
+    import matplotlib.pyplot as plt
+    runs = valid_isolation_runs(rows)
+    if not runs:
+        return
+    bin_width = 20.0
+    per_routing: dict[str, dict[float, list[float]]] = defaultdict(lambda: defaultdict(list))
+    phases: dict[float, str] = {}
+    offered_rates: set[float] = set()
+    for row, benchmark in runs:
+        routing = str(row.get("param.routing", benchmark.get("config", {}).get("routing", "unknown")))
+        events = load_jsonl(Path(row["run_dir"]) / "payment.log")
+        timing = benchmark.get("timing", {})
+        start = float(timing.get("traffic_started_at", 0.0))
+        traffic_end = float(timing.get("traffic_ended_at", start)) - start
+        offered_rates.add(float(benchmark.get("config", {}).get("payment_rate", 0.0)))
+        confirmation_times = [
+            float(event["time"]) - start
+            for event in events
+            if event.get("event") == "confirmation_created" and "time" in event
+        ]
+        for bin_start, bin_end, phase in _timeline_bins(
+            benchmark, traffic_end, bin_width,
+        ):
+            center = round((bin_start + bin_end) / 2.0, 6)
+            confirmed = sum(bin_start <= timestamp < bin_end for timestamp in confirmation_times)
+            per_routing[routing][center].append(confirmed / bin_width)
+            phases[center] = phase
+    figure_rows = []
+    fig, ax = plt.subplots(figsize=(10, 4.2))
+    styles = {"epidemic": "-", "prophet": "--", "spray-and-wait": ":"}
+    markers = {"epidemic": "o", "prophet": "s", "spray-and-wait": "^"}
+    for routing in sorted(per_routing):
+        times = sorted(per_routing[routing])
+        triples = [bootstrap_mean_ci(per_routing[routing][time_s]) for time_s in times]
+        means, lows, highs = zip(*triples)
+        figure_rows.extend({"routing": routing, "time_s": time_s, "confirmed_tps_mean": mean,
+                            "confirmed_tps_ci_low": low, "confirmed_tps_ci_high": high,
+                            "phase": phases.get(time_s), "bin_width_s": bin_width,
+                            "runs": len(per_routing[routing][time_s])}
+                           for time_s, mean, low, high in zip(times, means, lows, highs))
+        ax.step(times, means, where="mid", color=ROUTING_COLORS.get(routing),
+                linestyle=styles.get(routing, "-"), marker=markers.get(routing, "o"),
+                markevery=max(1, len(times) // 20), markersize=3, linewidth=1.8,
+                label=routing.replace("-", " ").title())
+        ax.fill_between(times, lows, highs, step="mid", color=ROUTING_COLORS.get(routing), alpha=0.14)
+    _draw_configured_attack(ax, runs[0][1])
+    if len(offered_rates) == 1:
+        offered_rate = next(iter(offered_rates))
+        ax.axhline(offered_rate, color="#424242", linestyle=":", linewidth=1.1,
+                   label=f"Offered load ({offered_rate:g} TPS)")
+    ax.set(xlabel="Time since traffic start (s)", ylabel="Confirmed TPS (20 s bins)")
+    ax.set_ylim(bottom=0.0)
+    _style(ax); ax.legend(loc="upper right", fontsize=8)
+    write_csv(output / "confirmation_tps_timeline.csv", figure_rows)
+    _save(fig, output, "confirmation_tps_timeline")
+
+
+def latency_timeline(rows: list[dict], output: Path) -> None:
+    """Plot fixed-horizon cohort latency and expose censoring as yield.
+
+    Median and p95 use only confirmations observed within the common horizon.
+    Unconfirmed payments are reported through the fixed-horizon confirmation
+    yield rather than being assigned an artificial latency at the horizon.
+    """
+    import matplotlib.pyplot as plt
+    runs = valid_isolation_runs(rows)
+    if not runs:
+        return
+    bin_width = 20.0
+    per_routing: dict[str, dict[float, list[dict]]] = defaultdict(lambda: defaultdict(list))
+    phases: dict[float, str] = {}
+    for row, benchmark in runs:
+        routing = str(row.get("param.routing", benchmark.get("config", {}).get("routing", "unknown")))
+        events = load_jsonl(Path(row["run_dir"]) / "payment.log")
+        timing = benchmark.get("timing", {})
+        start = float(timing.get("traffic_started_at", 0.0))
+        traffic_end = float(timing.get("traffic_ended_at", start)) - start
+        observation_end = float(timing.get(
+            "settle_ended_at", benchmark.get("timing", {}).get("ended_at", start),
+        ))
+        followup = float(timing.get(
+            "settle_time_s", benchmark.get("config", {}).get("settle_time", 0.0),
+        ))
+        if followup <= 0:
+            continue
+        created = {str(event["order_id"]): float(event["time"]) for event in events
+                   if event.get("event") == "payment_created" and "order_id" in event and "time" in event}
+        completed_at = {
+            str(event["order_id"]): float(event["time"])
+            for event in events
+            if event.get("event") == "confirmation_created" and "order_id" in event and "time" in event
+        }
+        for bin_start, bin_end, phase in _timeline_bins(
+            benchmark, traffic_end, bin_width,
+        ):
+            absolute_end = start + bin_end
+            if absolute_end + followup > observation_end + 1e-6:
+                continue
+            completed_durations: list[float] = []
+            created_count = 0
+            confirmed = 0
+            for order_id, created_at in created.items():
+                relative_created = created_at - start
+                if not bin_start <= relative_created < bin_end:
+                    continue
+                created_count += 1
+                finished_at = completed_at.get(order_id)
+                latency = math.inf if finished_at is None else max(0.0, finished_at - created_at)
+                if latency <= followup:
+                    completed_durations.append(latency)
+                    confirmed += 1
+            if not created_count:
+                continue
+            center = round((bin_start + bin_end) / 2.0, 6)
+            per_routing[routing][center].append({
+                "median": statistics.median(completed_durations) if completed_durations else math.nan,
+                "p95": _percentile(completed_durations, 0.95),
+                "created": created_count,
+                "confirmed": confirmed,
+                "followup": followup,
+            })
+            phases[center] = phase
+    figure_rows = []
+    fig, axes = plt.subplots(1, len(per_routing), figsize=(5.6 * len(per_routing), 3.8), sharey=True)
+    axes = [axes] if len(per_routing) == 1 else axes
+    for ax, routing in zip(axes, sorted(per_routing)):
+        times = sorted(per_routing[routing])
+        medians = [statistics.mean(item["median"] for item in per_routing[routing][time_s]) for time_s in times]
+        p95s = [statistics.mean(item["p95"] for item in per_routing[routing][time_s]) for time_s in times]
+        yields = []
+        for time_s, median, p95 in zip(times, medians, p95s):
+            items = per_routing[routing][time_s]
+            created_count = sum(int(item["created"]) for item in items)
+            confirmed_count = sum(int(item["confirmed"]) for item in items)
+            confirmation_yield = 100.0 * confirmed_count / created_count
+            yields.append(confirmation_yield)
+            figure_rows.append({
+                "routing": routing,
+                "payment_created_time_s": time_s,
+                "phase": phases.get(time_s),
+                "bin_width_s": bin_width,
+                "fixed_followup_s": items[0]["followup"],
+                "median_confirmed_time_s": median,
+                "p95_confirmed_time_s": p95,
+                "payments_created": created_count,
+                "payments_confirmed_within_horizon": confirmed_count,
+                "payments_censored_at_horizon": created_count - confirmed_count,
+                "confirmation_yield_percent": confirmation_yield,
+                "runs": len(items),
+            })
+        color = ROUTING_COLORS.get(routing)
+        ax.plot(times, medians, "o-", color=color, ms=3, label="Median")
+        ax.plot(times, p95s, "s--", color=color, ms=3, label="p95")
+        _draw_configured_attack(ax, runs[0][1])
+        ax.set_title(routing.replace("-", " ").title())
+        ax.set(xlabel="Payment creation time (s)",
+               ylabel="Time to quorum for confirmed payments (s)")
+        ax.set_ylim(bottom=0.0); _style(ax)
+        yield_ax = ax.twinx()
+        yield_ax.plot(times, yields, color="#616161", linestyle=":", linewidth=1.2,
+                      label="Confirmed within horizon")
+        yield_ax.set_ylabel("Fixed-horizon confirmation yield (%)", color="#616161")
+        yield_ax.set_ylim(0.0, 105.0)
+        yield_ax.tick_params(axis="y", colors="#616161")
+        lines, labels = ax.get_legend_handles_labels()
+        yield_lines, yield_labels = yield_ax.get_legend_handles_labels()
+        ax.legend(lines + yield_lines, labels + yield_labels, loc="upper left", fontsize=8)
+    write_csv(output / "latency_timeline.csv", figure_rows)
+    _save(fig, output, "latency_timeline")
+
+
+def outstanding_backlog_timeline(rows: list[dict], output: Path) -> None:
+    """Plot created minus confirmed payments through the settle interval."""
+    import matplotlib.pyplot as plt
+    runs = valid_isolation_runs(rows)
+    if not runs:
+        return
+    bin_width = 20.0
+    per_routing: dict[str, dict[float, list[float]]] = defaultdict(lambda: defaultdict(list))
+    traffic_end_by_routing: dict[str, list[float]] = defaultdict(list)
+    for row, benchmark in runs:
+        routing = str(row.get("param.routing", benchmark.get("config", {}).get("routing", "unknown")))
+        events = load_jsonl(Path(row["run_dir"]) / "payment.log")
+        timing = benchmark.get("timing", {})
+        start = float(timing.get("traffic_started_at", 0.0))
+        traffic_end = float(timing.get("traffic_ended_at", start)) - start
+        observation_end = float(timing.get("settle_ended_at", timing.get("ended_at", start))) - start
+        traffic_end_by_routing[routing].append(traffic_end)
+        created_times = sorted(float(event["time"]) - start for event in events
+                               if event.get("event") == "payment_created" and "time" in event)
+        confirmed_times = sorted(float(event["time"]) - start for event in events
+                                 if event.get("event") == "confirmation_created" and "time" in event)
+        time_s = bin_width
+        while time_s <= observation_end + 1e-9:
+            created_count = sum(timestamp <= time_s for timestamp in created_times)
+            confirmed_count = sum(timestamp <= time_s for timestamp in confirmed_times)
+            per_routing[routing][round(time_s, 6)].append(float(created_count - confirmed_count))
+            time_s += bin_width
+    figure_rows = []
+    fig, ax = plt.subplots(figsize=(10, 4.2))
+    for routing in sorted(per_routing):
+        times = sorted(per_routing[routing])
+        triples = [bootstrap_mean_ci(per_routing[routing][time_s]) for time_s in times]
+        means, lows, highs = zip(*triples)
+        figure_rows.extend({
+            "routing": routing,
+            "time_s": time_s,
+            "outstanding_payments_mean": mean,
+            "outstanding_ci_low": low,
+            "outstanding_ci_high": high,
+            "runs": len(per_routing[routing][time_s]),
+        } for time_s, mean, low, high in zip(times, means, lows, highs))
+        ax.plot(times, means, color=ROUTING_COLORS.get(routing), linewidth=1.8,
+                label=routing.replace("-", " ").title())
+        ax.fill_between(times, lows, highs, color=ROUTING_COLORS.get(routing), alpha=0.14)
+    _draw_configured_attack(ax, runs[0][1])
+    traffic_ends = [value for values in traffic_end_by_routing.values() for value in values]
+    if traffic_ends:
+        traffic_end = statistics.mean(traffic_ends)
+        ax.axvline(traffic_end, color="#424242", linestyle="-.", linewidth=1.1,
+                   label="Payment submission ends")
+    ax.set(xlabel="Time since traffic start (s)", ylabel="Outstanding payments (created - confirmed)")
+    ax.set_ylim(bottom=0.0); _style(ax); ax.legend(loc="upper left", fontsize=8)
+    write_csv(output / "outstanding_backlog_timeline.csv", figure_rows)
+    _save(fig, output, "outstanding_backlog_timeline")
+
+
+def network_timeline(rows: list[dict], output: Path, *, isolated_only: bool = False) -> None:
+    import matplotlib.pyplot as plt
+    selected = representative_runs(rows)
+    if not selected:
+        return
+    out = []
+    fig, axes = plt.subplots(1, len(selected), figsize=(5.2 * len(selected), 3.6), sharey=False)
+    axes = [axes] if len(selected) == 1 else axes
+    for ax, routing in zip(axes, sorted(selected)):
+        row, benchmark = selected[routing]
+        targets = set(benchmark.get("attack", {}).get("targets", []))
+        samples: dict[str, list[dict]] = defaultdict(list)
+        for item in load_jsonl(Path(row["run_dir"]) / "network_raw.jsonl"):
+            node = str(item.get("node"))
+            if not isolated_only or node in targets:
+                samples[node].append(item)
+        grouped = defaultdict(lambda: {"tx_bytes_per_second": 0.0, "rx_bytes_per_second": 0.0})
+        for values in samples.values():
+            values.sort(key=lambda item: float(item.get("time", 0)))
+            for first, last in zip(values, values[1:]):
+                duration = float(last["time"]) - float(first["time"])
+                if duration > 0:
+                    key = round(float(last["time"]))
+                    grouped[key]["tx_bytes_per_second"] += max(int(last["tx_bytes"]) - int(first["tx_bytes"]), 0) / duration
+                    grouped[key]["rx_bytes_per_second"] += max(int(last["rx_bytes"]) - int(first["rx_bytes"]), 0) / duration
+        if not grouped:
+            continue
+        start = benchmark.get("timing", {}).get("traffic_started_at", min(grouped))
+        values = [{"routing": routing, "time_s": time_s - start, **rates} for time_s, rates in sorted(grouped.items())]
+        out.extend(values)
+        ax.plot([item["time_s"] for item in values], [item["tx_bytes_per_second"] / 1000 for item in values], color="#1E88E5", label="TX")
+        ax.plot([item["time_s"] for item in values], [item["rx_bytes_per_second"] / 1000 for item in values], color="#E53935", label="RX")
+        _draw_configured_attack(ax, benchmark)
+        label = "Isolated authority throughput (KB/s)" if isolated_only else "Network throughput (KB/s)"
+        ax.set_title(routing.replace("-", " ").title())
+        ax.set(xlabel="Time (s)", ylabel=label); _style(ax)
+        ax.legend(loc="upper right", fontsize=8)
     if not out:
         return
-    t0 = min(item["time"] for item in out)
-    grouped = defaultdict(lambda: {"tx_bytes_per_second": 0.0, "rx_bytes_per_second": 0.0})
-    for item in out:
-        key = (round(item["time"] - t0), item["role"])
-        grouped[key]["tx_bytes_per_second"] += item["tx_bytes_per_second"]
-        grouped[key]["rx_bytes_per_second"] += item["rx_bytes_per_second"]
-    out = [{"relative_time_s": key[0], "role": key[1], **values} for key, values in sorted(grouped.items())]
-    write_csv(output / "network_timeline.csv", out)
-    fig, axes = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
-    for role in sorted({item["role"] for item in out}):
-        values = [item for item in out if item["role"] == role]
-        for ax, measure, label in zip(axes, ["tx_bytes_per_second", "rx_bytes_per_second"], ["TX", "RX"]):
-            ax.plot([item["relative_time_s"] for item in values], [item[measure] for item in values], alpha=0.75, label=role)
-            ax.set_ylabel(f"{label} bytes/s"); _style(ax)
-    payment_events = load_jsonl(Path(row["run_dir"]) / "payment.log")
-    attack_start = next((float(event["time"]) for event in payment_events if event.get("event") == "attack_started"), None)
-    attack_stop = next((float(event["time"]) for event in payment_events if event.get("event") == "attack_stopped"), None)
-    if attack_start is not None and attack_stop is not None:
-        for ax in axes:
-            ax.axvspan(attack_start - t0, attack_stop - t0, color="gray", alpha=0.25)
-    axes[-1].set_xlabel("Time (s)"); axes[0].legend(fontsize=8)
-    _save(fig, output, "network_timeline")
+    filename = "isolated_authority_timeline" if isolated_only else "network_timeline"
+    write_csv(output / f"{filename}.csv", out)
+    _save(fig, output, filename)
 
 
 def recovery_figure(rows: list[dict], output: Path) -> None:
@@ -241,7 +541,7 @@ def recovery_figure(rows: list[dict], output: Path) -> None:
         for routing in sorted({str(row["param.routing"]) for row in data}):
             points = sorted((row for row in data if row["param.routing"] == routing), key=lambda row: float(row["actual_reachable_power"]))
             ax.plot([row["actual_reachable_power"] for row in points], [row[measure] for row in points], "o-", label=routing, color=ROUTING_COLORS.get(routing))
-        ax.axvline(2 / 3, ls="--", color="black"); ax.set_title(title); ax.set_xlabel("Reachable power"); _style(ax)
+        ax.axvline(2 / 3, ls="--", color="black"); ax.set_xlabel("Reachable power"); _style(ax)
     axes[0].set_ylabel("Seconds"); axes[1].set_ylabel("Payments"); axes[2].set_ylabel("Percent")
     axes[-1].legend(fontsize=8); _save(fig, output, "recovery")
 
@@ -319,18 +619,18 @@ def main() -> int:
             row["requested_reachable_power"] = 1.0
             row["isolation_mode"] = "no_attack"
             row["reachable_authority_count"] = row.get("param.authorities")
-        if isinstance(row.get("actual_reachable_power"), (int, float)):
-            normalized.append(row)
+        normalized.append(row)
     rows = normalized
+    plot_rows = [
+        row for row in rows
+        if isinstance(row.get("actual_reachable_power"), (int, float))
+    ]
     args.output.mkdir(parents=True, exist_ok=True)
-    attack_schematic(args.output)
-    primary_threshold(rows, args.output)
-    progress_timeline(rows, args.output)
-    network_timeline(rows, args.output)
-    recovery_figure(rows, args.output)
-    count_vs_power(rows, args.output)
-    grouped_validation(rows, args.output, "isolation_mode", "mechanism_sensitivity", "Mechanism")
-    grouped_validation(rows, args.output, "param.authorities", "committee_size_validation", "Committee size")
+    confirmation_tps_timeline(plot_rows, args.output)
+    latency_timeline(plot_rows, args.output)
+    outstanding_backlog_timeline(plot_rows, args.output)
+    network_timeline(plot_rows, args.output)
+    network_timeline(plot_rows, args.output, isolated_only=True)
     tables(rows, args.output)
     return 0
 
