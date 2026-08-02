@@ -416,7 +416,6 @@ def plot_attack_impact(
         ax.spines["right"].set_visible(False)
 
     _add_legend(ax_latency, attack_start is not None)
-    fig.suptitle(title, fontsize=13, fontweight="bold")
 
     output_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = output_dir / f"{filename_prefix}.pdf"
@@ -451,7 +450,6 @@ def plot_attack_impact(
         ax_single.spines["right"].set_visible(False)
         _add_legend(ax_single, attack_start is not None)
 
-        fig_single.suptitle(f"{title} - {name.capitalize()}", fontsize=13, fontweight="bold")
 
         single_pdf = output_dir / f"{filename_prefix}_{name}.pdf"
         single_png = output_dir / f"{filename_prefix}_{name}.png"
@@ -686,7 +684,6 @@ def plot_latency_vs_loss(runs_data: List[Dict[str, Any]], output_dir: Path) -> N
         
     ax.set_xlabel("Packet Loss Probability", fontsize=11, fontweight="bold")
     ax.set_ylabel("Time to Quorum", fontsize=11, fontweight="bold")
-    ax.set_title("Average Quorum Latency vs. Packet Loss under Attack", fontsize=13, fontweight="bold")
     ax.grid(True, alpha=0.3, linestyle="-", linewidth=0.5)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)

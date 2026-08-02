@@ -26,6 +26,7 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import numpy as np
+import cnsplots as cns
 
 # ---------------------------------------------------------------------------
 # Style constants
@@ -46,7 +47,8 @@ ROUTING_MARKERS = {
     "prophet":        "^",
 }
 
-FIGURE_DPI = 150
+FIGURE_WIDTH_PX = 680
+FIGURE_HEIGHT_PX = 300
 
 # ---------------------------------------------------------------------------
 # Data loading helpers
@@ -283,13 +285,12 @@ def main() -> int:
         return 1
 
     # Prepare plotting
-    fig, ax = plt.subplots(figsize=(9, 5), constrained_layout=True)
-
-    # Draw grid and layout styles
-    ax.grid(True, alpha=0.3, linestyle="-", linewidth=0.5)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.tick_params(labelsize=10)
+    # cnsplots uses exact pixel dimensions and applies journal-safe defaults.
+    cns.figure(width=FIGURE_WIDTH_PX, height=FIGURE_HEIGHT_PX, color_cycle="Nature")
+    fig = plt.gcf()
+    ax = fig.add_subplot(111)
+    fig.patch.set_facecolor("white")
+    ax.set_facecolor("white")
 
     # Collect parameters for lines/references
     all_payment_rates = []
@@ -363,7 +364,6 @@ def main() -> int:
         ax.axvspan(
             avg_start, avg_stop,
             color="#FFCDD2", alpha=0.25,
-            label=f"Targeted Load Attack ({avg_load_rate:.0f} tx/s)" if avg_load_rate else "Targeted Load Attack"
         )
         
         # Vertical boundary lines
@@ -389,34 +389,37 @@ def main() -> int:
     else:
         ax.set_ylabel("Network Throughput (KB/s)", fontsize=11, fontweight="bold")
 
-    if args.title is None:
-        if args.metric == "confirmation":
-            title = "Confirmed Transaction Throughput Under Targeted Load Attack"
-        else:
-            title = "Network Throughput Over Time Under Targeted Load Attack"
-    else:
-        title = args.title
-
-    ax.set_title(title, fontsize=12, fontweight="bold", pad=15)
     ax.set_ylim(bottom=0)
     
     # Legend settings
-    ax.legend(fontsize=9, edgecolor="#BDBDBD", framealpha=0.9, loc="upper right")
+    ax.legend(frameon=False, loc="upper right")
     
     # Save files
     out_dir = Path(args.output_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     
-    pdf_path = out_dir / "load_impact_throughput_over_time.pdf"
-    png_path = out_dir / "load_impact_throughput_over_time.png"
-    
-    fig.savefig(str(pdf_path), dpi=FIGURE_DPI, bbox_inches="tight")
-    fig.savefig(str(png_path), dpi=FIGURE_DPI, bbox_inches="tight")
+    output_base = out_dir / "load_impact_throughput_over_time"
+    pdf_path = output_base.with_suffix(".pdf")
+    png_path = output_base.with_suffix(".png")
+    svg_path = output_base.with_suffix(".svg")
+
+    cns.setup_ax(ax, title_fontsize=9, legend_fontsize=7, axes_linewidth=0.5)
+    fig.tight_layout(pad=0.8)
+    for path in (png_path, pdf_path, svg_path):
+        fig.savefig(
+            path,
+            dpi=300,
+            bbox_inches="tight",
+            facecolor="white",
+            edgecolor="white",
+            transparent=False,
+        )
     plt.close(fig)
 
     print(f"Successfully generated single throughput figure:")
     print(f"  PDF: {pdf_path}")
     print(f"  PNG: {png_path}")
+    print(f"  SVG: {svg_path}")
     return 0
 
 if __name__ == "__main__":

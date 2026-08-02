@@ -7,11 +7,11 @@
 # The current wire protocol sends one bundle_batch per side,
 # so this value also bounds one application-level TCP message.
 # Raise carefully only after verifying there are no socket timeouts.
-DEFAULT_MAX_BUNDLES_PER_EXCHANGE: int = 150
+DEFAULT_MAX_BUNDLES_PER_EXCHANGE: int = 64
 
-# Default bundle time-to-live (seconds). 3600 s ensures bundles survive even
+# Default bundle time-to-live (seconds). 120 s ensures bundles survive even
 # the longest benchmark/demo run without expiring mid-flight.
-DEFAULT_BUNDLE_TTL: float = 3600.0
+DEFAULT_BUNDLE_TTL: float = 120.0
 
 # ---------------------------------------------------------------------------
 # Network ports
@@ -24,7 +24,7 @@ DEFAULT_EXCHANGE_PORT: int = 46666
 # Discovery timing
 # ---------------------------------------------------------------------------
 
-DEFAULT_DISCOVERY_INTERVAL: float = 0.5
+DEFAULT_DISCOVERY_INTERVAL: float = 1.0
 
 # ---------------------------------------------------------------------------
 # Exchange cooldowns
@@ -48,7 +48,7 @@ DEFAULT_MAX_BACKOFF: float = 5.0
 
 # Keep moderate: Mininet-WiFi + Python daemons can become CPU/GIL-bound if each
 # node opens too many simultaneous contacts.
-DEFAULT_MAX_PARALLEL_EXCHANGES: int = 12
+DEFAULT_MAX_PARALLEL_EXCHANGES: int = 3
 
 # ---------------------------------------------------------------------------
 # Logging

@@ -63,6 +63,7 @@ setup(
         'pydantic>=2.5.0',
         'flwr>=1.0.0',
         'numpy',
+        'cnsplots>=0.5.0',
     ],
     scripts=scripts,
 )
