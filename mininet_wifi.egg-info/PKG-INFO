@@ -21,6 +21,7 @@ Requires-Dist: python-dotenv>=1.0.0
 Requires-Dist: pydantic>=2.5.0
 Requires-Dist: flwr>=1.0.0
 Requires-Dist: numpy
+Requires-Dist: cnsplots>=0.5.0
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

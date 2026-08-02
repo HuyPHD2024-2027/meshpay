@@ -63,6 +63,8 @@ class SprayAndWaitRouter(DTNRouter):
                 current_ids = self.store.ids()
                 candidates = self.store.unknown_to_peer(known, peer_node=peer_node)
 
+            candidates.sort(key=lambda bundle: (bundle.dst != peer_node, bundle.created_at))
+
             # Drop copy-count state for expired/pruned bundles.
             for bundle_id in list(self._copies):
                 if bundle_id not in current_ids:
@@ -151,6 +153,10 @@ def main() -> None:
         socket_timeout=args.socket_timeout,
         max_backoff=args.max_backoff,
         max_parallel_exchanges=args.max_parallel_exchanges,
+        max_bundles_per_exchange=args.max_bundles_per_exchange,
+        max_bytes_per_exchange=args.max_bytes_per_exchange,
+        max_summary_ids=args.max_summary_ids,
+        max_inbound_exchanges=args.max_inbound_exchanges,
         contact_miss_log_interval=args.contact_miss_log_interval,
         success_cooldown=args.success_cooldown,
         discovery_mode=args.discovery_mode,

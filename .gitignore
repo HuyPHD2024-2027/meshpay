@@ -15,11 +15,13 @@ doc/latex
 trunk
 .DS_Store
 .env
-results/
 meshpay/analysis/
 sflow-rt/*
 tmp/
-logs/
-dummy_logs/
 dummy_figures/
-figures/
+dummy_logs/
+logs/
+figures/*/*.json
+figures/*/*.csv
+results/*/*.json
+results/*/*.csv
