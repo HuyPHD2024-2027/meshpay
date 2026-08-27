@@ -33,6 +33,7 @@ from mn_wifi.net import Mininet_wifi
 from mn_wifi.wmediumdConnector import interference
 
 from attacks.controller import BenchmarkAttack
+from attacks.targeted_load import required_accounts_per_station_for_targeted_load
 from meshpay.benchmark.payment_metrics import collect_payment_metrics
 from meshpay.benchmark.network_metrics import collect_network_metrics
 from meshpay.benchmark.report import write_reports
@@ -447,6 +448,17 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
     target_payments = math.ceil(args.payment_rate * traffic_duration)
     if args.accounts_per_station is None:
         accounts_per_station = max(100, math.ceil(target_payments / args.clients))
+        if args.attack in {"load", "packetloss-load"}:
+            attack_rate = args.attack_load_rate if args.attack_load_rate > 0 else args.payment_rate
+            accounts_per_station = required_accounts_per_station_for_targeted_load(
+                clients=args.clients,
+                authorities=args.authorities,
+                attack_rate=attack_rate,
+                attack_duration=args.attack_tatk,
+                target_count=args.attack_target_count,
+                seed=args.seed,
+                baseline_accounts_per_station=accounts_per_station,
+            )
     else:
         accounts_per_station = int(args.accounts_per_station)
 

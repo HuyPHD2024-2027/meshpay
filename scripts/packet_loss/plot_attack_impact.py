@@ -178,6 +178,13 @@ def compute_time_series(
         "attack_start_s": attack_start_s,
         "attack_stop_s": attack_stop_s,
         "duration_s": total_seconds,
+        # ``duration`` includes the post-traffic settle/drain period.  Keep
+        # its boundary so paper figures can omit that censored interval.
+        "traffic_end_s": max(
+            0.0,
+            float(config.get("duration", total_seconds))
+            - float(config.get("settle_time", 0.0)),
+        ),
     }
 
 
@@ -354,6 +361,7 @@ def plot_attack_impact(
     title: str = "Impact of RF Jamming Attack (loss=80%)\non Offline Payment Performance",
     window_size: int = 10,
     filename_prefix: str = "attack_impact",
+    exclude_settle: bool = False,
 ) -> Path:
     """Draw a quorum-only 3-panel stacked figure and save to output_dir."""
 
@@ -370,6 +378,15 @@ def plot_attack_impact(
     ax_finality: plt.Axes = axes[2]
 
     attack_start, attack_stop = _series_attack_window(series_list)
+    plot_end_s: Optional[float] = None
+    if exclude_settle:
+        boundaries = [
+            float(series["traffic_end_s"])
+            for series in series_list
+            if series.get("traffic_end_s") is not None
+        ]
+        if boundaries:
+            plot_end_s = min(boundaries)
     _draw_attack_window(axes, attack_start, attack_stop, ax_latency)
 
     for idx, (series, label) in enumerate(zip(series_list, labels)):
@@ -377,6 +394,8 @@ def plot_attack_impact(
         style = LINE_STYLES[idx % len(LINE_STYLES)]
         marker = LINE_MARKERS[idx % len(LINE_MARKERS)]
         t = series["t_seconds"]
+        if plot_end_s is not None:
+            t = t[t <= plot_end_s]
         if len(t) == 0:
             continue
 
@@ -392,9 +411,10 @@ def plot_attack_impact(
             "alpha": 0.9,
         }
 
-        ax_latency.plot(t, series["latency_quorum_s"], **line_args)
-        ax_throughput.plot(t, series["throughput_kbps"], **line_args)
-        ax_finality.plot(t, series["finality_quorum_pct"], **line_args)
+        n = len(t)
+        ax_latency.plot(t, series["latency_quorum_s"][:n], **line_args)
+        ax_throughput.plot(t, series["throughput_kbps"][:n], **line_args)
+        ax_finality.plot(t, series["finality_quorum_pct"][:n], **line_args)
 
     throughput_sources = {s.get("throughput_source", "") for s in series_list if s.get("throughput_source")}
     throughput_label = "Network Rate\n(TX+RX KB/s)"
@@ -414,6 +434,8 @@ def plot_attack_impact(
         ax.tick_params(labelsize=10)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
+        if plot_end_s is not None:
+            ax.set_xlim(0, plot_end_s)
 
     _add_legend(ax_latency, attack_start is not None)
 
@@ -437,7 +459,7 @@ def plot_attack_impact(
     for key, ylabel, name in single_metrics:
         fig_single, ax_single = plt.subplots(figsize=(10, 4), constrained_layout=True)
         _draw_attack_window([ax_single], attack_start, attack_stop, ax_single)
-        _plot_single_metric(ax_single, series_list, labels, key)
+        _plot_single_metric(ax_single, series_list, labels, key, plot_end_s)
 
         ax_single.set_ylabel(ylabel, fontsize=11, fontweight="bold")
         ax_single.set_xlabel("Time (s)", fontsize=11, fontweight="bold")
@@ -448,6 +470,8 @@ def plot_attack_impact(
         ax_single.tick_params(labelsize=10)
         ax_single.spines["top"].set_visible(False)
         ax_single.spines["right"].set_visible(False)
+        if plot_end_s is not None:
+            ax_single.set_xlim(0, plot_end_s)
         _add_legend(ax_single, attack_start is not None)
 
 
@@ -501,17 +525,20 @@ def _plot_single_metric(
     series_list: List[Dict[str, Any]],
     labels: List[str],
     key: str,
+    plot_end_s: Optional[float] = None,
 ) -> None:
     for idx, (series, label) in enumerate(zip(series_list, labels)):
         color = LINE_COLORS[idx % len(LINE_COLORS)]
         style = LINE_STYLES[idx % len(LINE_STYLES)]
         marker = LINE_MARKERS[idx % len(LINE_MARKERS)]
         t = series["t_seconds"]
+        if plot_end_s is not None:
+            t = t[t <= plot_end_s]
         if len(t) == 0:
             continue
 
         ax.plot(
-            t, series[key],
+            t, series[key][:len(t)],
             color=color, linestyle=style, linewidth=1.8,
             marker=marker, markersize=4, markevery=max(1, len(t) // 20),
             label=label, alpha=0.9,
@@ -583,6 +610,11 @@ def parse_args() -> argparse.Namespace:
         "--title",
         default=None,
         help="Figure title. Auto-generated if not provided.",
+    )
+    parser.add_argument(
+        "--exclude-settle",
+        action="store_true",
+        help="Crop plots at the end of traffic generation, excluding settle/drain time.",
     )
 
     if hasattr(parser, "parse_intermixed_args"):
@@ -976,6 +1008,7 @@ def main() -> int:
         output_dir=output_dir,
         title=title,
         window_size=args.window,
+        exclude_settle=args.exclude_settle,
     )
 
     return 0

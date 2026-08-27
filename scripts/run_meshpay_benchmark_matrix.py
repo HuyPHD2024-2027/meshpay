@@ -17,8 +17,12 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable
 
-
 ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from attacks.targeted_load import required_accounts_per_station_for_targeted_load
+
 DEFAULT_OUTPUT_ROOT = ROOT_DIR / "logs" / "benchmarks" / "scripts"
 BENCHMARK = ROOT_DIR / "examples" / "meshpay_benchmark.py"
 
@@ -541,6 +545,17 @@ def build_specs(args: argparse.Namespace) -> list[RunSpec]:
         )
         derived_payments = derive_payment_count(payment_rate, traffic_duration)
         accounts_per_station = math.ceil(derived_payments / clients)
+        if args.attack in {"load", "packetloss-load"}:
+            attack_rate = args.attack_load_rate if args.attack_load_rate > 0 else payment_rate
+            accounts_per_station = required_accounts_per_station_for_targeted_load(
+                clients=clients,
+                authorities=authorities,
+                attack_rate=attack_rate,
+                attack_duration=args.attack_tatk,
+                target_count=args.attack_target_count,
+                seed=seed,
+                baseline_accounts_per_station=accounts_per_station,
+            )
 
         total_accounts = clients * accounts_per_station
 

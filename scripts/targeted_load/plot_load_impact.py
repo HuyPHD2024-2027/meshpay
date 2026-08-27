@@ -26,15 +26,14 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import numpy as np
-import cnsplots as cns
 
 # ---------------------------------------------------------------------------
 # Style constants
 # ---------------------------------------------------------------------------
 ROUTING_COLORS = {
-    "epidemic":       "#1E88E5",   # Blue
-    "spray-and-wait": "#FB8C00",   # Orange
-    "prophet":        "#E53935",   # Red
+    "epidemic":       "#0072B2",   # Blue
+    "spray-and-wait": "#D55E00",   # Orange
+    "prophet":        "#009E73",   # Green
 }
 ROUTING_LABELS = {
     "epidemic":       "Epidemic",
@@ -43,8 +42,8 @@ ROUTING_LABELS = {
 }
 ROUTING_MARKERS = {
     "epidemic":       "o",
-    "spray-and-wait": "s",
-    "prophet":        "^",
+    "spray-and-wait": "^",
+    "prophet":        "s",
 }
 
 FIGURE_WIDTH_PX = 680
@@ -160,9 +159,32 @@ def process_run(log_path: Path, config: Dict[str, Any], window_size: int, metric
     duration = int(math.ceil(max_t)) + 1
 
     if metric == "confirmation":
+        created = {}
+        attack_keys = []
+        for e in events:
+            kind = e.get("event")
+            if kind == "attack_payment_created":
+                attack_keys.append((e.get("sender"), e.get("recipient"), float(e["time"])))
+            oid = e.get("order_id")
+            if kind == "payment_created" and oid:
+                created[oid] = e
+
+        by_pair = defaultdict(list)
+        for oid, event in created.items():
+            by_pair[(event.get("sender"), event.get("recipient"))].append((float(event["time"]), oid))
+
+        attack_ids = set()
+        for sender, recipient, when in attack_keys:
+            choices = [(abs(tm - when), oid) for tm, oid in by_pair[(sender, recipient)] if oid not in attack_ids and abs(tm - when) <= 0.5]
+            if choices:
+                attack_ids.add(min(choices)[1])
+
         confirmations_per_sec = np.zeros(duration)
         for e in events:
             if e.get("event") == "confirmation_created":
+                oid = e.get("order_id")
+                if oid and oid in attack_ids:
+                    continue  # Exclude attack payment confirmations
                 t_val = float(e["time"]) - t0
                 idx = int(math.floor(t_val))
                 if 0 <= idx < duration:
@@ -210,7 +232,11 @@ def process_run(log_path: Path, config: Dict[str, Any], window_size: int, metric
         "attack_start": attack_start_s,
         "attack_stop": attack_stop_s,
         "payment_rate": float(config.get("payment_rate", 10.0)),
-        "attack_load_rate": float(config.get("attack_load_rate", config.get("param.attack_load_rate", 0.0)))
+        "attack_load_rate": float(config.get("attack_load_rate", config.get("param.attack_load_rate", 0.0))),
+        "traffic_end": max(
+            0.0,
+            float(config.get("duration", duration)) - float(config.get("settle_time", 0.0)),
+        ),
     }
 
 # ---------------------------------------------------------------------------
@@ -247,6 +273,11 @@ def parse_args() -> argparse.Namespace:
         choices=["confirmation", "network"],
         default="confirmation",
         help="Throughput metric to plot (default: confirmation)",
+    )
+    p.add_argument(
+        "--exclude-settle",
+        action="store_true",
+        help="Crop the figure at the end of traffic generation, excluding settle/drain time.",
     )
     return p.parse_args()
 
@@ -285,10 +316,7 @@ def main() -> int:
         return 1
 
     # Prepare plotting
-    # cnsplots uses exact pixel dimensions and applies journal-safe defaults.
-    cns.figure(width=FIGURE_WIDTH_PX, height=FIGURE_HEIGHT_PX, color_cycle="Nature")
-    fig = plt.gcf()
-    ax = fig.add_subplot(111)
+    fig, ax = plt.subplots(figsize=(FIGURE_WIDTH_PX / 100.0, FIGURE_HEIGHT_PX / 100.0))
     fig.patch.set_facecolor("white")
     ax.set_facecolor("white")
 
@@ -298,19 +326,28 @@ def main() -> int:
     attack_starts = []
     attack_stops = []
 
+    plot_end = None
+    if args.exclude_settle:
+        boundaries = [r["traffic_end"] for results in processed_by_routing.values() for r in results]
+        if boundaries:
+            plot_end = min(boundaries)
+
     for routing, results in processed_by_routing.items():
         if not results:
             continue
 
         # Find maximum duration among runs for this routing
         max_duration = max(len(r["throughput"]) for r in results)
+        if plot_end is not None:
+            max_duration = min(max_duration, int(math.floor(plot_end)) + 1)
         
         # Pad all throughputs to max_duration
         padded_throughputs = []
         for r in results:
             th = r["throughput"]
             padded = np.zeros(max_duration)
-            padded[:len(th)] = th
+            copied = min(len(th), max_duration)
+            padded[:copied] = th[:copied]
             padded_throughputs.append(padded)
             
             if r["attack_start"] is not None:
@@ -333,9 +370,7 @@ def main() -> int:
         t_axis = np.arange(max_duration)
         color = ROUTING_COLORS.get(routing, "#555555")
         marker = ROUTING_MARKERS.get(routing, "o")
-        label = f"{ROUTING_LABELS.get(routing, routing.capitalize())} (Mean)"
-        if len(results) > 1:
-            label += f" [n={len(results)}]"
+        label = ROUTING_LABELS.get(routing, routing.capitalize())
 
         # Plot line
         markevery = max(1, max_duration // 15)
@@ -384,12 +419,10 @@ def main() -> int:
 
     # Label styling
     ax.set_xlabel("Time (s)", fontsize=11, fontweight="bold")
-    if args.metric == "confirmation":
-        ax.set_ylabel("Throughput (confirmed tx/s)", fontsize=11, fontweight="bold")
-    else:
-        ax.set_ylabel("Network Throughput (KB/s)", fontsize=11, fontweight="bold")
+    ax.set_ylabel("Throughput", fontsize=11, fontweight="bold")
 
     ax.set_ylim(bottom=0)
+    ax.set_xlim(0, 600)
     
     # Legend settings
     ax.legend(frameon=False, loc="upper right")
@@ -403,23 +436,26 @@ def main() -> int:
     png_path = output_base.with_suffix(".png")
     svg_path = output_base.with_suffix(".svg")
 
-    cns.setup_ax(ax, title_fontsize=9, legend_fontsize=7, axes_linewidth=0.5)
     fig.tight_layout(pad=0.8)
-    for path in (png_path, pdf_path, svg_path):
-        fig.savefig(
-            path,
-            dpi=300,
-            bbox_inches="tight",
-            facecolor="white",
-            edgecolor="white",
-            transparent=False,
-        )
+    fig.savefig(
+        png_path,
+        dpi=300,
+        bbox_inches="tight",
+        facecolor="white",
+        edgecolor="white",
+        transparent=False,
+    )
     plt.close(fig)
 
-    print(f"Successfully generated single throughput figure:")
-    print(f"  PDF: {pdf_path}")
-    print(f"  PNG: {png_path}")
-    print(f"  SVG: {svg_path}")
+    # Clean up any legacy pdf/svg in output directory
+    for ext in ("*.pdf", "*.svg"):
+        for p in out_dir.glob(ext):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+    print(f"Successfully generated single throughput figure: PNG: {png_path}")
     return 0
 
 if __name__ == "__main__":

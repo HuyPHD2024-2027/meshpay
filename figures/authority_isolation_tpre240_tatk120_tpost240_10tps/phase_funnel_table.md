@@ -1,0 +1,11 @@
+| actual_reachable_power | authority_signed_transfer | confirmation_created | payment_accepted | payment_created | phase | routing | run_id | signed_transfer_order_delivered_to_sender | transfer_order_delivered_to_authority |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.742025 | 2387 | 2022 | 1654 | 2387 | after | prophet | 001_c6_a4_r1000_rate10_mmesh_rtProphet_attAuthIso_loss0_seed21_iso0p75_cut | 2387 | 2387 |
+| 0.742025 | 2400 | 2315 | 1950 | 2400 | before | prophet | 001_c6_a4_r1000_rate10_mmesh_rtProphet_attAuthIso_loss0_seed21_iso0p75_cut | 2400 | 2400 |
+| 0.742025 | 1200 | 798 | 671 | 1200 | during | prophet | 001_c6_a4_r1000_rate10_mmesh_rtProphet_attAuthIso_loss0_seed21_iso0p75_cut | 1200 | 1200 |
+| 0.728612 | 2378 | 1898 | 1554 | 2378 | after | spray-and-wait | 002_c6_a4_r1000_rate10_mmesh_rtSnW_attAuthIso_loss0_seed21_iso0p75_cut | 2378 | 2378 |
+| 0.728612 | 2400 | 1978 | 1668 | 2400 | before | spray-and-wait | 002_c6_a4_r1000_rate10_mmesh_rtSnW_attAuthIso_loss0_seed21_iso0p75_cut | 2400 | 2400 |
+| 0.728612 | 1220 | 788 | 651 | 1220 | during | spray-and-wait | 002_c6_a4_r1000_rate10_mmesh_rtSnW_attAuthIso_loss0_seed21_iso0p75_cut | 1220 | 1220 |
+| 0.705968 | 2376 | 2104 | 1743 | 2376 | after | epidemic | 003_c6_a4_r1000_rate10_mmesh_rtEpi_attAuthIso_loss0_seed21_iso0p75_cut | 2376 | 2376 |
+| 0.705968 | 2400 | 2333 | 1957 | 2400 | before | epidemic | 003_c6_a4_r1000_rate10_mmesh_rtEpi_attAuthIso_loss0_seed21_iso0p75_cut | 2400 | 2400 |
+| 0.705968 | 1212 | 839 | 697 | 1212 | during | epidemic | 003_c6_a4_r1000_rate10_mmesh_rtEpi_attAuthIso_loss0_seed21_iso0p75_cut | 1212 | 1212 |

@@ -20,6 +20,12 @@ ROUTING_COLORS = {
     "prophet": "#009E73",
 }
 
+ROUTING_FILENAMES = {
+    "epidemic": "epidemic",
+    "prophet": "prophet",
+    "spray-and-wait": "spray_and_wait",
+}
+
 
 def load_json(path: Path, default=None):
     try:
@@ -95,6 +101,11 @@ def _save(fig, output: Path, name: str) -> None:
     fig.tight_layout()
     fig.savefig(output / f"{name}.pdf", bbox_inches="tight")
     fig.savefig(output / f"{name}.png", dpi=240, bbox_inches="tight")
+
+
+def _routing_filename(routing: str) -> str:
+    """Return a stable, filesystem-safe name for a routing protocol."""
+    return ROUTING_FILENAMES.get(routing, routing.replace("-", "_"))
 
 
 def _style(ax) -> None:
@@ -267,14 +278,12 @@ def confirmation_tps_timeline(rows: list[dict], output: Path) -> None:
     bin_width = 20.0
     per_routing: dict[str, dict[float, list[float]]] = defaultdict(lambda: defaultdict(list))
     phases: dict[float, str] = {}
-    offered_rates: set[float] = set()
     for row, benchmark in runs:
         routing = str(row.get("param.routing", benchmark.get("config", {}).get("routing", "unknown")))
         events = load_jsonl(Path(row["run_dir"]) / "payment.log")
         timing = benchmark.get("timing", {})
         start = float(timing.get("traffic_started_at", 0.0))
         traffic_end = float(timing.get("traffic_ended_at", start)) - start
-        offered_rates.add(float(benchmark.get("config", {}).get("payment_rate", 0.0)))
         confirmation_times = [
             float(event["time"]) - start
             for event in events
@@ -306,15 +315,61 @@ def confirmation_tps_timeline(rows: list[dict], output: Path) -> None:
                 label=routing.replace("-", " ").title())
         ax.fill_between(times, lows, highs, step="mid", color=ROUTING_COLORS.get(routing), alpha=0.14)
     _draw_configured_attack(ax, runs[0][1])
-    if len(offered_rates) == 1:
-        offered_rate = next(iter(offered_rates))
-        ax.axhline(offered_rate, color="#424242", linestyle=":", linewidth=1.1,
-                   label=f"Offered load ({offered_rate:g} TPS)")
-    ax.set(xlabel="Time since traffic start (s)", ylabel="Confirmed TPS (20 s bins)")
+    ax.set(xlabel="Time since traffic start (s)", ylabel="Confirmed TPS")
     ax.set_ylim(bottom=0.0)
     _style(ax); ax.legend(loc="upper right", fontsize=8)
     write_csv(output / "confirmation_tps_timeline.csv", figure_rows)
     _save(fig, output, "confirmation_tps_timeline")
+
+def confirmation_tps_comparison(rows: list[dict], output: Path) -> None:
+    """Overlay measured confirmation TPS without an offered-load reference."""
+    import matplotlib.pyplot as plt
+
+    runs = valid_isolation_runs(rows)
+    if not runs:
+        return
+    window_s = 40.0
+    sample_interval_s = 10.0
+    half_window_s = window_s / 2.0
+    per_routing: dict[str, dict[float, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for row, benchmark in runs:
+        routing = str(row.get("param.routing", benchmark.get("config", {}).get("routing", "unknown")))
+        events = load_jsonl(Path(row["run_dir"]) / "payment.log")
+        timing = benchmark.get("timing", {})
+        start = float(timing.get("traffic_started_at", 0.0))
+        traffic_end = float(timing.get("traffic_ended_at", start)) - start
+        confirmation_times = [
+            float(event["time"]) - start
+            for event in events
+            if event.get("event") == "confirmation_created" and "time" in event
+        ]
+        time_s = half_window_s
+        while time_s <= traffic_end - half_window_s + 1e-9:
+            confirmed = sum(time_s - half_window_s <= timestamp < time_s + half_window_s
+                            for timestamp in confirmation_times)
+            per_routing[routing][round(time_s, 6)].append(confirmed / window_s)
+            time_s += sample_interval_s
+
+    figure_rows = []
+    fig, ax = plt.subplots(figsize=(8.2, 4.4))
+    markers = {"epidemic": "o", "prophet": "s", "spray-and-wait": "^"}
+    for routing in sorted(per_routing):
+        times = sorted(per_routing[routing])
+        means = [statistics.mean(per_routing[routing][time_s]) for time_s in times]
+        figure_rows.extend({
+            "routing": routing, "time_s": time_s, "rolling_confirmed_tps": mean,
+            "window_s": window_s, "sample_interval_s": sample_interval_s,
+            "runs": len(per_routing[routing][time_s]),
+        } for time_s, mean in zip(times, means))
+        ax.plot(times, means, color=ROUTING_COLORS.get(routing), marker=markers.get(routing, "o"),
+                markevery=4, markersize=3.6, linewidth=2.1,
+                label=routing.replace("-", " ").title())
+    _draw_configured_attack(ax, runs[0][1])
+    ax.set(xlabel="Time since traffic start (s)", ylabel="Confirmed TPS")
+    ax.set_ylim(bottom=0.0)
+    _style(ax); ax.legend(loc="upper right", fontsize=8, ncol=2)
+    write_csv(output / "authority_isolation_confirmation_tps_comparison.csv", figure_rows)
+    _save(fig, output, "authority_isolation_confirmation_tps_comparison")
 
 
 def latency_timeline(rows: list[dict], output: Path) -> None:
@@ -429,6 +484,53 @@ def latency_timeline(rows: list[dict], output: Path) -> None:
         ax.legend(lines + yield_lines, labels + yield_labels, loc="upper left", fontsize=8)
     write_csv(output / "latency_timeline.csv", figure_rows)
     _save(fig, output, "latency_timeline")
+
+def latency_comparison(output: Path) -> None:
+    """Overlay only the measured median latency for all routing protocols."""
+    import matplotlib.pyplot as plt
+
+    source = output / "latency_timeline.csv"
+    if not source.exists():
+        return
+    with source.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    per_routing: dict[str, list[dict]] = defaultdict(list)
+    for row in rows:
+        try:
+            row["payment_created_time_s"] = float(row["payment_created_time_s"])
+            row["median_confirmed_time_s"] = float(row["median_confirmed_time_s"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        per_routing[str(row.get("routing", "unknown"))].append(row)
+    if not per_routing:
+        return
+    fig, ax = plt.subplots(figsize=(8.2, 4.4))
+    markers = {"epidemic": "o", "prophet": "s", "spray-and-wait": "^"}
+    for routing in sorted(per_routing):
+        values = sorted(per_routing[routing], key=lambda row: row["payment_created_time_s"])
+        ax.plot([row["payment_created_time_s"] for row in values],
+                [row["median_confirmed_time_s"] for row in values],
+                color=ROUTING_COLORS.get(routing), marker=markers.get(routing, "o"),
+                markevery=2, markersize=3.6, linewidth=2.1,
+                label=routing.replace("-", " ").title())
+    first = next(iter(per_routing.values()))
+    attack_start = next((float(row["payment_created_time_s"]) - 10.0 for row in first
+                         if row.get("phase") == "during"), None)
+    attack_stop = next((float(row["payment_created_time_s"]) + 10.0 for row in reversed(first)
+                        if row.get("phase") == "during"), None)
+    if attack_start is not None and attack_stop is not None:
+        ax.axvspan(attack_start, attack_stop, color="#BDBDBD", alpha=0.35,
+                   label="Isolation window", zorder=0)
+        ax.axvline(attack_start, color="#757575", linestyle="--", linewidth=0.8, alpha=0.6)
+        ax.axvline(attack_stop, color="#757575", linestyle="--", linewidth=0.8, alpha=0.6)
+    ax.set(xlabel="Payment creation time (s)",
+           ylabel="Median time to quorum for confirmed payments (s)")
+    # Pin the label to the primary axes: the isolation band is also represented
+    # in the legend, and tight-layout otherwise can shift this label right.
+    ax.xaxis.set_label_coords(0.5, -0.09)
+    ax.set_ylim(bottom=0.0)
+    _style(ax); ax.legend(loc="upper left", fontsize=8, ncol=2)
+    _save(fig, output, "authority_isolation_latency_comparison")
 
 
 def outstanding_backlog_timeline(rows: list[dict], output: Path) -> None:
@@ -627,7 +729,9 @@ def main() -> int:
     ]
     args.output.mkdir(parents=True, exist_ok=True)
     confirmation_tps_timeline(plot_rows, args.output)
+    confirmation_tps_comparison(plot_rows, args.output)
     latency_timeline(plot_rows, args.output)
+    latency_comparison(args.output)
     outstanding_backlog_timeline(plot_rows, args.output)
     network_timeline(plot_rows, args.output)
     network_timeline(plot_rows, args.output, isolated_only=True)

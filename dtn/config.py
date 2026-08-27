@@ -9,6 +9,20 @@
 # Raise carefully only after verifying there are no socket timeouts.
 DEFAULT_MAX_BUNDLES_PER_EXCHANGE: int = 64
 
+# Approximate per-direction wire-size budget for one exchange cycle.  The
+# router always permits the first bundle so a single large logical batch can
+# still make progress, while this cap prevents multiple large bundles from
+# monopolising a contact.
+DEFAULT_MAX_BYTES_PER_EXCHANGE: int = 1024 * 1024
+
+# Maximum number of bundle IDs advertised in one incremental peer-inventory
+# summary.  Repeated exchanges advertise the remaining IDs.
+DEFAULT_MAX_SUMMARY_IDS: int = 1024
+
+# Bound concurrently serviced inbound TCP exchanges independently from the
+# outbound exchange limit.
+DEFAULT_MAX_INBOUND_EXCHANGES: int = 8
+
 # Default bundle time-to-live (seconds). 120 s ensures bundles survive even
 # the longest benchmark/demo run without expiring mid-flight.
 DEFAULT_BUNDLE_TTL: float = 120.0

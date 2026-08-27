@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import threading
 import time
+import math
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Sequence
@@ -12,6 +13,46 @@ from typing import Sequence
 from meshpay.offline.virtual_accounts import account_host
 
 DEFAULT_TARGETED_LOAD_TPS = 200.0
+
+
+def required_accounts_per_station_for_targeted_load(
+    *,
+    clients: int,
+    authorities: int,
+    attack_rate: float,
+    attack_duration: float,
+    target_count: str | int,
+    seed: int,
+    baseline_accounts_per_station: int,
+) -> int:
+    """Size virtual-account pools for a sustained targeted-load interval.
+
+    A sender account may have only one pending transfer.  The attack therefore
+    needs a pool large enough for all scheduled injections assigned to targeted
+    client senders, in addition to the ordinary benchmark pool.  Target choice
+    reproduces ``select_targets`` so this calculation matches the controller.
+    """
+    if clients < 1 or attack_rate <= 0 or attack_duration <= 0:
+        return int(baseline_accounts_per_station)
+
+    names = [*(f"sta{index}" for index in range(1, clients + 1)),
+             *(f"auth{index}" for index in range(1, authorities + 1))]
+    max_targets = max(0, len(names) // 3)
+    value = str(target_count).strip().lower()
+    if value == "auto":
+        count = max_targets
+    elif value == "all":
+        count = len(names)
+    else:
+        count = min(max(int(value), 0), len(names))
+
+    selected = list(names)
+    random.Random(seed).shuffle(selected)
+    source_count = sum(name.startswith("sta") for name in selected[:count])
+    # The controller falls back to all clients if no client was selected.
+    source_count = source_count or clients
+    attack_accounts = math.ceil(float(attack_rate) * float(attack_duration) / source_count)
+    return int(baseline_accounts_per_station) + attack_accounts
 
 
 class SyntheticLoadInjector:
