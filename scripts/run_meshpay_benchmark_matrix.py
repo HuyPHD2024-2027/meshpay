@@ -22,9 +22,13 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from attacks.targeted_load import required_accounts_per_station_for_targeted_load
+from meshpay.benchmark.config_fingerprint import fingerprints
 
 DEFAULT_OUTPUT_ROOT = ROOT_DIR / "logs" / "benchmarks" / "scripts"
 BENCHMARK = ROOT_DIR / "examples" / "meshpay_benchmark.py"
+CLASSICAL_ROUTERS = frozenset({"epidemic", "spray-and-wait", "prophet"})
+LEARNING_ROUTERS = frozenset({"local-q", "wafl-q", "cached-dfl-q", "ca-fel"})
+SUPPORTED_ROUTERS = CLASSICAL_ROUTERS | LEARNING_ROUTERS
 
 
 @dataclass(frozen=True)
@@ -53,6 +57,12 @@ class RunSpec:
     initial_balance: int
     medium: str
     routing: str
+    profile: str | None
+    workload: str
+    learning_mode: str
+    load_model_dir: str | None
+    save_model_dir: str | None
+    learning_byte_fraction: float
     seed: int
     area_width: float
     area_height: float
@@ -185,21 +195,74 @@ def parse_probability_list(value: str, name: str) -> list[float]:
 
 
 def parse_routing_list(value: str) -> list[str]:
-    allowed = {"epidemic", "spray-and-wait", "prophet"}
     result = []
     for raw in value.split(","):
         item = raw.strip()
         if not item:
             continue
-        if item not in allowed:
+        if item not in SUPPORTED_ROUTERS:
             raise argparse.ArgumentTypeError(
-                f"--routing values must be one of {sorted(allowed)}"
+                f"--routing values must be one of {sorted(SUPPORTED_ROUTERS)}"
             )
         result.append(item)
 
     if not result:
         raise argparse.ArgumentTypeError("--routing cannot be empty")
     return result
+
+
+def _profile_defaults(path: str) -> dict[str, Any]:
+    """Return supported matrix defaults from a JSON profile.
+
+    Profiles may keep settings at the top level or group them under the
+    conventional matrix/topology/mobility/attack/learning sections. CLI
+    arguments still override these parser defaults.
+    """
+    profile_path = Path(path)
+    try:
+        with profile_path.open("r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except OSError as exc:
+        raise argparse.ArgumentTypeError(f"cannot read --profile {path}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise argparse.ArgumentTypeError(f"invalid JSON in --profile {path}: {exc}") from exc
+
+    if not isinstance(raw, dict):
+        raise argparse.ArgumentTypeError("--profile must contain a JSON object")
+
+    values: dict[str, Any] = dict(raw)
+    for section in ("matrix", "topology", "mobility", "attack", "learning"):
+        section_values = raw.get(section)
+        if isinstance(section_values, dict):
+            values.update(section_values)
+
+    aliases = {
+        "routers": "routing",
+        "seeds": "seed",
+        "loss_probabilities": "attack_loss_probability",
+        "losses": "attack_loss_probability",
+        "byte_fraction": "learning_byte_fraction",
+    }
+    supported = {
+        "clients", "authorities", "ranges", "total_virtual_accounts", "speeds",
+        "payment_rate", "duration", "warmup", "settle_time", "amount",
+        "initial_balance", "medium", "routing", "seed", "area_width",
+        "area_height", "mobility_start", "no_mobility", "attack",
+        "attack_loss_probability", "attack_tpre", "attack_tatk", "attack_tpost",
+        "attack_target_count", "attack_load_rate", "isolation_mode",
+        "isolation_reachable_power", "isolation_loss_probability", "isolation_targets",
+        "keep_debug_logs", "workload", "learning_mode", "load_model_dir",
+        "save_model_dir", "learning_byte_fraction",
+    }
+    defaults: dict[str, Any] = {}
+    for key, value in values.items():
+        normalized = aliases.get(str(key).replace("-", "_"), str(key).replace("-", "_"))
+        if normalized not in supported:
+            continue
+        if isinstance(value, list):
+            value = ",".join(str(item) for item in value)
+        defaults[normalized] = value
+    return defaults
 
 
 def parse_isolation_modes(value: str) -> list[str]:
@@ -264,6 +327,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Continue remaining runs after a failure.",
     )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="JSON profile supplying defaults; explicit CLI options take precedence.",
+    )
 
     parser.add_argument("--clients", default="4,6", help="Comma-separated client counts.")
     parser.add_argument(
@@ -311,14 +379,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--routing",
         default="epidemic",
-        help="Comma-separated routing protocols: epidemic,spray-and-wait,prophet.",
+        help="Comma-separated routing protocols, including the four learning routers.",
     )
+    parser.add_argument(
+        "--workload",
+        choices=["meshpay", "generic-dtn"],
+        default="meshpay",
+        help="Benchmark workload (generic-dtn is enabled by the later generic workload task).",
+    )
+    parser.add_argument(
+        "--learning-mode",
+        choices=["disabled", "online", "frozen"],
+        default="disabled",
+        help="Learning router mode; classical routers record model operations as not applicable.",
+    )
+    parser.add_argument("--load-model-dir", default=None)
+    parser.add_argument("--save-model-dir", default=None)
+    parser.add_argument("--learning-byte-fraction", type=float, default=0.10)
     parser.add_argument("--seed", default="20", help="Comma-separated random seeds.")
     parser.add_argument("--area-width", type=float, default=200.0)
     parser.add_argument("--area-height", type=float, default=200.0)
     parser.add_argument("--mobility-start", type=float, default=1.0)
     parser.add_argument("--no-mobility", action="store_true", help="Disable mobility for all runs.")
     parser.add_argument("--output-root", default=str(DEFAULT_OUTPUT_ROOT))
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--append-summary", action="store_true")
+    parser.add_argument("--require-config-match", action="store_true")
     parser.add_argument("--plot", action="store_true", help="Show Mininet-WiFi graph.")
 
     parser.add_argument(
@@ -353,6 +439,12 @@ def parse_args() -> argparse.Namespace:
         help="Keep daemon and store debug logs instead of minimizing them.",
     )
 
+    preliminary, _ = parser.parse_known_args()
+    if preliminary.profile:
+        try:
+            parser.set_defaults(**_profile_defaults(preliminary.profile))
+        except argparse.ArgumentTypeError as exc:
+            parser.error(str(exc))
     args = parser.parse_args()
 
     attack_option_flags = {
@@ -441,6 +533,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("--duration must be at least attack tpre + tatk + tpost")
     if args.attack_load_rate < 0:
         parser.error("--attack-load-rate must be >= 0")
+    if not 0.0 <= args.learning_byte_fraction <= 1.0:
+        parser.error("--learning-byte-fraction must be between 0.0 and 1.0")
     if not 0.0 <= args.isolation_loss_probability <= 1.0:
         parser.error("--isolation-loss-probability must be between 0.0 and 1.0")
     if args.attack == "authority-isolation" and "range" in args.isolation_mode and not args.no_mobility:
@@ -575,6 +669,12 @@ def build_specs(args: argparse.Namespace) -> list[RunSpec]:
                 initial_balance=args.initial_balance,
                 medium=args.medium,
                 routing=routing,
+                profile=args.profile,
+                workload=args.workload,
+                learning_mode=args.learning_mode,
+                load_model_dir=args.load_model_dir,
+                save_model_dir=args.save_model_dir,
+                learning_byte_fraction=args.learning_byte_fraction,
                 seed=seed,
                 area_width=args.area_width,
                 area_height=args.area_height,
@@ -619,6 +719,14 @@ def command_for(spec: RunSpec, run_dir: Path, use_sudo: bool) -> list[str]:
             str(BENCHMARK),
             "--routing",
             spec.routing,
+            "--profile",
+            spec.profile or "",
+            "--workload",
+            spec.workload,
+            "--learning-mode",
+            spec.learning_mode,
+            "--learning-byte-fraction",
+            str(spec.learning_byte_fraction),
             "--medium",
             spec.medium,
             "--clients",
@@ -631,6 +739,9 @@ def command_for(spec: RunSpec, run_dir: Path, use_sudo: bool) -> list[str]:
             str(spec.duration),
             "--node-range",
             str(spec.node_range),
+            "--area-width", str(spec.area_width), "--area-height", str(spec.area_height),
+            "--min-velocity", str(spec.speed.min_velocity), "--max-velocity", str(spec.speed.max_velocity),
+            "--mobility-start", str(spec.mobility_start),
             "--log-dir",
             str(run_dir),
             "--warmup",
@@ -647,6 +758,14 @@ def command_for(spec: RunSpec, run_dir: Path, use_sudo: bool) -> list[str]:
             str(spec.accounts_per_station),
         ]
     )
+
+    if not spec.profile:
+        profile_index = command.index("--profile")
+        del command[profile_index:profile_index + 2]
+    if spec.load_model_dir:
+        command.extend(["--load-model-dir", spec.load_model_dir])
+    if spec.save_model_dir:
+        command.extend(["--save-model-dir", spec.save_model_dir])
 
     if spec.no_mobility:
         command.append("--no-mobility")
@@ -729,6 +848,9 @@ def summarize_result(
         "param.min_velocity": spec.speed.min_velocity,
         "param.max_velocity": spec.speed.max_velocity,
     }
+    comparison_fingerprint, full_run_fingerprint = fingerprints(spec)
+    row["comparison_fingerprint"] = comparison_fingerprint
+    row["full_run_fingerprint"] = full_run_fingerprint
 
     fields = {
         "payment_metrics.summary.payment_confirmation_rate_percent": "payment_confirmation_rate_percent",
@@ -830,12 +952,26 @@ def main() -> int:
     print(f"output_root={output_root}")
 
     rows: list[dict[str, Any]] = []
+    summary_path = output_root / "summary.json"
+    if (args.resume or args.append_summary) and summary_path.exists():
+        rows = json.loads(summary_path.read_text(encoding="utf-8"))
+    comparison_ids = {row.get("comparison_fingerprint") for row in rows if row.get("comparison_fingerprint")}
+    planned_comparison_ids = {fingerprints(spec)[0] for spec in specs}
+    if args.require_config_match and comparison_ids and comparison_ids != planned_comparison_ids:
+        raise SystemExit("existing summary comparison fingerprint does not match planned matrix")
+    existing = {row.get("full_run_fingerprint"): row for row in rows}
 
     for spec in specs:
         run_dir = output_root / spec.run_id
         command = command_for(spec, run_dir, args.sudo)
         print(f"[{spec.run_id}] {shell_join(command)}")
 
+        full_run_fingerprint = fingerprints(spec)[1]
+        existing_row = existing.get(full_run_fingerprint)
+        complete = existing_row and existing_row.get("exit_code") == 0 and Path(str(existing_row.get("run_dir", ""))).joinpath("benchmark.json").exists()
+        if args.resume and complete:
+            print(f"[{spec.run_id}] resume_skip=true")
+            continue
         if not args.execute:
             rows.append(
                 summarize_result(

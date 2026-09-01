@@ -49,12 +49,24 @@ ROUTER_FILES = {
     "epidemic": ROOT_DIR / "dtn" / "epidemic.py",
     "spray-and-wait": ROOT_DIR / "dtn" / "spray_and_wait.py",
     "prophet": ROOT_DIR / "dtn" / "prophet.py",
+    "local-q": ROOT_DIR / "dtn" / "local_q.py",
+    "wafl-q": ROOT_DIR / "dtn" / "wafl_q.py",
+    "cached-dfl-q": ROOT_DIR / "dtn" / "cached_dfl_q.py",
+    "ca-fel": ROOT_DIR / "dtn" / "ca_fel.py",
 }
+CLASSICAL_ROUTERS = frozenset({"epidemic", "spray-and-wait", "prophet"})
 
 @dataclass(frozen=True)
 class MeshPayBenchmarkConfig:
     routing: str
     medium: str
+    profile: str | None
+    workload: str
+    requested_learning_mode: str
+    learning_mode: str
+    load_model_dir: str | None
+    save_model_dir: str | None
+    learning_byte_fraction: float | None
 
     clients: int
     authorities: int
@@ -110,6 +122,16 @@ class MeshPayBenchmarkConfig:
 
         if self.medium not in {"adhoc", "mesh"}:
             raise ValueError("--medium must be one of: adhoc, mesh")
+
+        if self.workload != "meshpay":
+            raise ValueError("meshpay_benchmark only supports --workload meshpay")
+
+        if self.requested_learning_mode not in {"disabled", "online", "frozen"}:
+            raise ValueError("unsupported --learning-mode")
+        if self.learning_mode not in {"disabled", "online", "frozen", "not_applicable"}:
+            raise ValueError("invalid effective learning mode")
+        if self.learning_byte_fraction is not None and not 0.0 <= self.learning_byte_fraction <= 1.0:
+            raise ValueError("--learning-byte-fraction must be between 0.0 and 1.0")
 
         if self.clients < 1:
             raise ValueError("--clients must be at least 2")
@@ -227,6 +249,16 @@ def parse_args() -> argparse.Namespace:
         choices=sorted(ROUTER_FILES),
         help="DTN routing protocol.",
     )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="Resolved matrix profile path, retained in benchmark metadata.",
+    )
+    parser.add_argument("--workload", choices=["meshpay", "generic-dtn"], default="meshpay")
+    parser.add_argument("--learning-mode", choices=["disabled", "online", "frozen"], default="disabled")
+    parser.add_argument("--load-model-dir", default=None)
+    parser.add_argument("--save-model-dir", default=None)
+    parser.add_argument("--learning-byte-fraction", type=float, default=0.10)
 
     parser.add_argument(
         "--medium",
@@ -339,6 +371,11 @@ def parse_args() -> argparse.Namespace:
         default=40.0,
         help="Wireless range for each node.",
     )
+    parser.add_argument("--area-width", type=float, default=200.0)
+    parser.add_argument("--area-height", type=float, default=200.0)
+    parser.add_argument("--min-velocity", type=float, default=0.5)
+    parser.add_argument("--max-velocity", type=float, default=2.0)
+    parser.add_argument("--mobility-start", type=float, default=1.0)
 
     parser.add_argument(
         "--no-mobility",
@@ -462,9 +499,17 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
     else:
         accounts_per_station = int(args.accounts_per_station)
 
+    is_classical = args.routing in CLASSICAL_ROUTERS
     config = MeshPayBenchmarkConfig(
         routing=args.routing,
         medium=args.medium,
+        profile=args.profile,
+        workload=args.workload,
+        requested_learning_mode=args.learning_mode,
+        learning_mode="not_applicable" if is_classical else args.learning_mode,
+        load_model_dir=None if is_classical else args.load_model_dir,
+        save_model_dir=None if is_classical else args.save_model_dir,
+        learning_byte_fraction=None if is_classical else args.learning_byte_fraction,
         clients=args.clients,
         authorities=args.authorities,
         accounts_per_station=accounts_per_station,
@@ -483,11 +528,11 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         log_dir=Path(args.log_dir),
         clean=not args.no_clean,
         node_range=args.node_range,
-        area_width=200.0,
-        area_height=200.0,
-        min_velocity=0.5,
-        max_velocity=2.0,
-        mobility_start=1.0,
+        area_width=args.area_width,
+        area_height=args.area_height,
+        min_velocity=args.min_velocity,
+        max_velocity=args.max_velocity,
+        mobility_start=args.mobility_start,
         no_mobility=args.no_mobility,
         plot=args.plot,
         network_sample_interval=args.network_sample_interval,

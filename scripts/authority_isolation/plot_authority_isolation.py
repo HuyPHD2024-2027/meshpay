@@ -12,19 +12,10 @@ import statistics
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable
+from meshpay.benchmark.routing_catalog import ROUTING_COLORS, ROUTING_MARKERS, ordered
 
 
-ROUTING_COLORS = {
-    "epidemic": "#0072B2",
-    "spray-and-wait": "#D55E00",
-    "prophet": "#009E73",
-}
-
-ROUTING_FILENAMES = {
-    "epidemic": "epidemic",
-    "prophet": "prophet",
-    "spray-and-wait": "spray_and_wait",
-}
+ROUTING_FILENAMES = {router: router.replace("-", "_") for router in ROUTING_COLORS}
 
 
 def load_json(path: Path, default=None):

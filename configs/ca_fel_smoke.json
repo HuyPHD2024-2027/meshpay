@@ -1,0 +1,28 @@
+{
+    "clients": [
+        4
+    ],
+    "authorities": [
+        4
+    ],
+    "ranges": [
+        25
+    ],
+    "area_width": 200,
+    "area_height": 200,
+    "speeds": [
+        "1:1"
+    ],
+    "no_mobility": true,
+    "payment_rate": [
+        1
+    ],
+    "duration": 30,
+    "settle_time": 10,
+    "seed": [
+        20
+    ],
+    "medium": "mesh",
+    "learning_byte_fraction": 0.10,
+    "workload": "meshpay"
+}

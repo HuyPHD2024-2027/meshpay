@@ -60,30 +60,15 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 import numpy as np
+from meshpay.benchmark.routing_catalog import ROUTING_COLORS, ROUTING_LABELS, ROUTING_MARKERS, ordered
 
 # ---------------------------------------------------------------------------
 # Style
 # ---------------------------------------------------------------------------
 
-ROUTING_COLORS = {
-    "epidemic":      "#1E88E5",   # Blue
-    "spray-and-wait": "#FB8C00",  # Orange
-    "prophet":       "#E53935",   # Red
-}
-ROUTING_LABELS = {
-    "epidemic":      "Epidemic",
-    "spray-and-wait": "Spray-and-Wait",
-    "prophet":       "PRoPHET",
-}
-ROUTING_MARKERS = {
-    "epidemic":      "o",
-    "spray-and-wait": "s",
-    "prophet":       "^",
-}
-
 RATES = [10, 20, 50, 100]
 LOSSES = [0.0, 0.25, 0.5, 0.8]
-ROUTINGS = ["epidemic", "spray-and-wait", "prophet"]
+ROUTINGS = list(ROUTING_LABELS)
 
 FIGURE_DPI = 150
 
