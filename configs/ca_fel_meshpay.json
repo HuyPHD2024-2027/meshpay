@@ -3,13 +3,13 @@
     6
   ],
   "authorities": [
-    4
+    8
   ],
   "ranges": [
-    1000
+    25
   ],
-  "area_width": 1000,
-  "area_height": 1000,
+  "area_width": 200,
+  "area_height": 200,
   "speeds": [
     "1:3"
   ],
@@ -18,11 +18,12 @@
     10
   ],
   "seed": [
-    21
+    20
   ],
-  "duration": "auto",
-  "warmup": 10,
-  "settle_time": 240,
+  "attack_tpre": 60,
+  "attack_tatk": 30,
+  "attack_tpost": 60,
+  "settle_time": 60,
   "attack_loss_probability": [
     0,
     0.25,
@@ -34,15 +35,7 @@
     0.875,
     0.75
   ],
-  "attack": "load",
   "attack_load_rate": 50,
-  "attack_tpre": 240,
-  "attack_tatk": 120,
-  "attack_tpost": 240,
-  "attack_target_count": "auto",
-  "no_mobility": true,
-  "keep_debug_logs": true,
-  "routing": ["epidemic", "spray-and-wait", "prophet"],
   "learning_byte_fraction": 0.10,
   "workload": "meshpay"
 }
