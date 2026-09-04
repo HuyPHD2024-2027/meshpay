@@ -79,6 +79,10 @@ class Authority(Station):
         for account_address, balance in (initial_balances or {}).items():
             self.register_account(account_address, balance)
 
+        # Last decision per order supports auditable runtime telemetry without
+        # changing the existing ``on_payment_object`` return contract.
+        self.transfer_decisions: Dict[str, Dict[str, object]] = {}
+
     def _allow_transfer_response(self, order: TransferOrder) -> bool:
         """Extension hook after honest validation and before signing."""
         return True
@@ -113,9 +117,16 @@ class Authority(Station):
     ) -> Optional[SignedTransferOrder]:
         """Validate and sign a TransferOrder."""
         with self._lock:
-            if not self._validate_transfer(order):
+            valid, reason = self._validate_transfer_reason(order)
+            if not valid:
+                self._record_transfer_decision(order, accepted=False, reason=reason)
                 return None
             if not self._allow_transfer_response(order):
+                self._record_transfer_decision(
+                    order,
+                    accepted=False,
+                    reason="authority_response_withheld",
+                )
                 return None
 
             sender_account = self.state.accounts[order.sender]
@@ -125,8 +136,18 @@ class Authority(Station):
                 existing_order = existing_pending.transfer_order
 
                 if str(existing_order.order_id) == str(order.order_id):
+                    self._record_transfer_decision(
+                        order,
+                        accepted=True,
+                        reason="duplicate_order_idempotent",
+                    )
                     return existing_pending
 
+                self._record_transfer_decision(
+                    order,
+                    accepted=False,
+                    reason="conflicting_pending_transfer",
+                )
                 return None
 
             self._refresh_weight_state()
@@ -159,6 +180,8 @@ class Authority(Station):
 
             sender_account.pending_confirmation = signed
             sender_account.last_update = time.time()
+
+            self._record_transfer_decision(order, accepted=True, reason="signed")
 
             return self._after_signed_transfer(order, signed)
 
@@ -223,26 +246,48 @@ class Authority(Station):
         self.register_account(account_address, balance=0)
         return self.state.accounts[account_address]
 
-    def _validate_transfer(self, order: TransferOrder) -> bool:
+    def _record_transfer_decision(
+        self,
+        order: TransferOrder,
+        *,
+        accepted: bool,
+        reason: str,
+    ) -> None:
+        self.transfer_decisions[str(order.order_id)] = {
+            "accepted": bool(accepted),
+            "reason": str(reason),
+            "authority": self.name,
+            "order_id": str(order.order_id),
+            "sender": order.sender,
+            "recipient": order.recipient,
+            "sequence_number": order.sequence_number,
+        }
+
+    def transfer_decision_for(self, order_id: str) -> Dict[str, object] | None:
+        with self._lock:
+            decision = self.transfer_decisions.get(str(order_id))
+            return dict(decision) if decision is not None else None
+
+    def _validate_transfer_reason(self, order: TransferOrder) -> tuple[bool, str]:
         if order.amount <= 0:
-            return False
+            return False, "non_positive_amount"
 
         if order.sender == order.recipient:
-            return False
+            return False, "self_payment"
 
         if not verify_signature(order.sender, order.signing_dict(), order.signature):
-            return False
+            return False, "invalid_sender_signature"
 
         sender_account = self.state.accounts.get(order.sender)
 
         if sender_account is None:
-            return False
+            return False, "unknown_sender"
 
         if not sender_account.can_debit(order.amount):
-            return False
+            return False, "insufficient_balance"
 
         if order.sequence_number <= sender_account.sequence_number:
-            return False
+            return False, "stale_sequence"
 
         existing_pending = sender_account.pending_confirmation
 
@@ -250,9 +295,13 @@ class Authority(Station):
             existing_order = existing_pending.transfer_order
 
             if str(existing_order.order_id) != str(order.order_id):
-                return False
+                return False, "conflicting_pending_transfer"
 
-        return True
+        return True, "valid"
+
+    def _validate_transfer(self, order: TransferOrder) -> bool:
+        valid, _reason = self._validate_transfer_reason(order)
+        return valid
 
     def _validate_confirmation(self, confirmation: ConfirmationOrder) -> bool:
         order = confirmation.transfer_order

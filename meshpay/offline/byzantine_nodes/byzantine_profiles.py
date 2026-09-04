@@ -1,8 +1,4 @@
-"""Configuration and deterministic assignment for Byzantine MeshPay actors.
-
-This module defines behavior names and actor assignment only. Concrete
-malicious actions are implemented in the subsequent behavior tasks.
-"""
+"""Configuration and deterministic assignment for Byzantine MeshPay actors."""
 
 from __future__ import annotations
 
@@ -262,7 +258,10 @@ class ByzantinePlan:
         return {
             "schema_version": 1,
             "seed": seed,
-            "behavior_implementation": "foundation_only",
+            "behavior_implementation": {
+                "users": "implemented",
+                "authorities": "foundation_only",
+            },
             "users": {
                 "requested": self.user_selection.requested(),
                 "profile": self.user_profile.to_dict(),

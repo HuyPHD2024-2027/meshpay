@@ -130,6 +130,10 @@ class MeshPayRuntime:
         self._control_connection_locks: dict[str, threading.Lock] = {
             node.name: threading.Lock() for node in self.nodes
         }
+        for node in self.nodes:
+            set_sink = getattr(node, "set_byzantine_event_sink", None)
+            if callable(set_sink):
+                set_sink(self.record_event)
 
     def start(self) -> None:
         self.started_at = time.time()
@@ -516,6 +520,7 @@ class MeshPayRuntime:
         sender_account: str,
         recipient_account: str,
         amount: int,
+        byzantine_phase: str = "always",
     ) -> None:
         """Create a payment between logical accounts.
 
@@ -536,33 +541,64 @@ class MeshPayRuntime:
         if src not in self.clients:
             raise ValueError(f"{src_name} is not a MeshPay client station")
 
-        order = src.pay(
-            recipient=recipient_account,
-            amount=amount,
-            sender_account=sender_account,
-        )
-
-        payload = DTNAdapter.to_payload(order)
-
-        self.record_event(
-            {
-                "event": "payment_created",
-                "sender": sender_account,
-                "recipient": recipient_account,
-                "sender_host": src_name,
-                "recipient_host": recipient_host,
-                "amount": amount,
-                "order_id": str(order.order_id),
-                "sequence_number": order.sequence_number,
-            }
-        )
-
-        for authority in self.authorities:
-            self.enqueue_payload(
-                src_name=src_name,
-                dst_name=authority.name,
-                payload=payload,
+        prepare_attempts = getattr(src, "prepare_payment_attempts", None)
+        if callable(prepare_attempts):
+            attempts = prepare_attempts(
+                recipient=recipient_account,
+                amount=amount,
+                sender_account=sender_account,
+                phase=byzantine_phase,
             )
+        else:
+            order = src.pay(
+                recipient=recipient_account,
+                amount=amount,
+                sender_account=sender_account,
+            )
+            attempts = [type("HonestAttempt", (), {
+                "order": order,
+                "count_as_payment": True,
+            })()]
+
+        if sum(bool(attempt.count_as_payment) for attempt in attempts) != 1:
+            raise RuntimeError("payment submission must contain exactly one logical payment")
+
+        for attempt in attempts:
+            order = attempt.order
+            if attempt.count_as_payment:
+                self.record_event(
+                    {
+                        "event": "payment_created",
+                        "sender": order.sender,
+                        "recipient": order.recipient,
+                        "sender_host": src_name,
+                        "recipient_host": account_host(order.recipient),
+                        "amount": order.amount,
+                        "order_id": str(order.order_id),
+                        "sequence_number": order.sequence_number,
+                    }
+                )
+
+            payload = DTNAdapter.to_payload(order)
+            if bool(getattr(attempt, "is_byzantine_action", False)):
+                payload = dict(payload)
+                payload["_meshpay_byzantine_action"] = {
+                    "actor": src_name,
+                    "behavior": getattr(
+                        getattr(src, "byzantine_profile", None),
+                        "behavior",
+                        getattr(attempt, "action", "unknown"),
+                    ),
+                    "action": getattr(attempt, "action", "unknown"),
+                    "phase": getattr(attempt, "phase", byzantine_phase),
+                    "attempt_reason": getattr(attempt, "reason", "profile_triggered"),
+                }
+            for authority in self.authorities:
+                self.enqueue_payload(
+                    src_name=src_name,
+                    dst_name=authority.name,
+                    payload=payload,
+                )
 
     def enqueue_payload(self, src_name: str, dst_name: str, payload: dict) -> None:
         """Queue compatible logical payloads into a short DTN batch.
@@ -1071,6 +1107,34 @@ class MeshPayRuntime:
             accepted_before = order_id in getattr(node, "confirmation_orders", {})
 
         outgoing_objects = node.on_payment_object(obj)
+
+        if isinstance(obj, TransferOrder):
+            sender_host = account_host(obj.sender)
+            decision_lookup = getattr(node, "transfer_decision_for", None)
+            action = payload.get("_meshpay_byzantine_action")
+            decision = decision_lookup(order_id) if callable(decision_lookup) else None
+            if isinstance(action, dict) and decision is not None:
+                accepted = bool(decision.get("accepted"))
+                self.record_event(
+                    {
+                        "event": (
+                            "byzantine_action_accepted"
+                            if accepted
+                            else "byzantine_action_rejected"
+                        ),
+                        "actor": action.get("actor", sender_host),
+                        "actor_role": "user",
+                        "behavior": action.get("behavior", action.get("action")),
+                        "action": action.get("action"),
+                        "order_id": order_id,
+                        "sequence_number": obj.sequence_number,
+                        "phase": action.get("phase", "always"),
+                        "reason": decision.get("reason", "unknown"),
+                        "attempt_reason": action.get("attempt_reason"),
+                        "authority": node.name,
+                        "outcome_stage": "authority_validation",
+                    }
+                )
 
         if isinstance(obj, ConfirmationOrder):
             accepted_after = order_id in getattr(node, "confirmation_orders", {})

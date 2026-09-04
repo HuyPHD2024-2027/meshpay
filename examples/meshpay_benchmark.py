@@ -1013,6 +1013,16 @@ def run_payment_traffic(
     next_submit_at = started_at
     submit_interval = 1.0 / config.payment_rate
 
+    def byzantine_phase(now: float) -> str:
+        if config.attack == "none":
+            return "always"
+        elapsed = max(0.0, now - started_at)
+        if elapsed < config.attack_tpre:
+            return "pre_attack"
+        if elapsed < config.attack_tpre + config.attack_tatk:
+            return "during_attack"
+        return "post_attack"
+
     def worker_task(sender, recipient):
         nonlocal submitted_success, submitted_total
         host = sender.split("/", 1)[0]
@@ -1026,6 +1036,7 @@ def run_payment_traffic(
                     sender_account=sender,
                     recipient_account=recipient,
                     amount=config.amount,
+                    byzantine_phase=byzantine_phase(time.time()),
                 )
             with traffic_lock:
                 submitted_success += 1

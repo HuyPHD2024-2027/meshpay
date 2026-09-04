@@ -538,6 +538,48 @@ def collect_payment_metrics(
         if e.get("event") == "payment_skipped"
     ]
 
+    byzantine_event_names = {
+        "byzantine_action_attempted",
+        "byzantine_action_accepted",
+        "byzantine_action_rejected",
+    }
+    byzantine_events = [
+        e for e in events if e.get("event") in byzantine_event_names
+    ]
+    byzantine_actions: Dict[str, Any] = {
+        "attempted": 0,
+        "accepted": 0,
+        "rejected": 0,
+        "distinct_order_ids": len({
+            str(e["order_id"])
+            for e in byzantine_events
+            if e.get("order_id") is not None
+        }),
+        "by_behavior": {},
+        "by_reason": {},
+        "by_phase": {},
+        "note": (
+            "Attempted counts user-generated malicious objects; accepted/rejected "
+            "counts are validation outcomes and may contain one outcome per authority."
+        ),
+    }
+    for event in byzantine_events:
+        status = str(event["event"]).removeprefix("byzantine_action_")
+        byzantine_actions[status] += 1
+        behavior = str(event.get("behavior", "unknown"))
+        reason = str(event.get("reason", "unknown"))
+        phase = str(event.get("phase", "unknown"))
+        behavior_row = byzantine_actions["by_behavior"].setdefault(
+            behavior, {"attempted": 0, "accepted": 0, "rejected": 0}
+        )
+        behavior_row[status] += 1
+        byzantine_actions["by_reason"][reason] = (
+            byzantine_actions["by_reason"].get(reason, 0) + 1
+        )
+        byzantine_actions["by_phase"][phase] = (
+            byzantine_actions["by_phase"].get(phase, 0) + 1
+        )
+
     created_by_order = {
         e["order_id"]: e
         for e in payment_created
@@ -798,6 +840,7 @@ def collect_payment_metrics(
             sample_scope="rx_bundles",
         ),
         "payload_type_counts": payload_type_counts,
+        "byzantine_actions": byzantine_actions,
         "phase_cohorts": phase_cohorts,
         "post_attack_funnel": post_attack_funnel,
         "time_bins_10s": time_bins,
@@ -820,5 +863,6 @@ def collect_payment_metrics(
             "rx_events": len(rx_events),
             "submit_failed_events": len(submit_failed),
             "skipped_events": len(skipped),
+            "byzantine_action_events": len(byzantine_events),
         },
     }
