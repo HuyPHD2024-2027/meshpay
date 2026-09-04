@@ -990,6 +990,12 @@ def run_payment_traffic(
 
     started_at = time.time()
     traffic_deadline = started_at + traffic_duration
+    runtime.configure_byzantine_phase_schedule(
+        started_at=started_at,
+        attack=config.attack,
+        tpre=config.attack_tpre,
+        tatk=config.attack_tatk,
+    )
 
     # Start the network stats collector
     stats_collector = RawNetworkStatsCollector(
@@ -1390,6 +1396,10 @@ def topology(config: MeshPayBenchmarkConfig) -> None:
             "epoch_size": config.weight_epoch_size,
             "max_voting_power_share": config.max_voting_power_share,
         }
+        report["byzantine_safety"] = runtime.safety_report()
+        with (config.log_dir / "byzantine_safety.json").open("w", encoding="utf-8") as f:
+            json.dump(report["byzantine_safety"], f, indent=2, sort_keys=True)
+            f.write("\n")
 
         if attack_controller is not None:
             report["attack"] = attack_controller.metadata()

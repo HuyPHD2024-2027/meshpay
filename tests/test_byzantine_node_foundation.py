@@ -62,7 +62,12 @@ def test_byzantine_authority_foundation_preserves_honest_validation(tmp_path):
     sender = _client(Client, tmp_path, name="sta1")
     order = sender.pay("sta2", 1)
     honest = _authority(Authority, tmp_path, name="auth1")
-    byzantine = _authority(ByzantineAuthority, tmp_path, name="auth2")
+    byzantine = _authority(
+        ByzantineAuthority,
+        tmp_path,
+        name="auth2",
+        profile={"behavior": "honest"},
+    )
     assert honest.handle_transfer(order) is not None
     signed = byzantine.handle_transfer(order)
     assert signed is not None

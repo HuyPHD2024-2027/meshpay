@@ -260,7 +260,7 @@ class ByzantinePlan:
             "seed": seed,
             "behavior_implementation": {
                 "users": "implemented",
-                "authorities": "foundation_only",
+                "authorities": "implemented",
             },
             "users": {
                 "requested": self.user_selection.requested(),

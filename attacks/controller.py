@@ -291,6 +291,14 @@ class BenchmarkAttack:
         if isolation_active:
             self._last_isolation_reachability_sample = sample
         append_reachability_sample(self.log_dir / "authority_reachability.jsonl", sample)
+        oracle = getattr(self.runtime, "safety_oracle", None)
+        if oracle is not None:
+            oracle.record_weight_snapshot(
+                epoch=sample["epoch"],
+                phase=str(phase or "unknown"),
+                reachable_authorities=sample["reachable_authorities"],
+                timestamp=sample["time"],
+            )
 
     def _prepare_isolation_targets(self) -> None:
         snapshot = self.weight_registry.current_snapshot()

@@ -40,13 +40,14 @@ Claims in slides or papers must be traced to `benchmark_config.json`, `benchmark
 - Deterministically selected Byzantine client and authority subclasses through one compact `--byzantine-config` JSON option.
 - Byzantine user profiles for double-spend/equivocation, replay, invalid signature, overspend, confirmation withholding, and bounded flood traffic.
 - Phase-aware Byzantine attempt/outcome events and honest-authority transfer rejection reasons.
+- Byzantine authority profiles for silence, selective withholding, delay, equivocation, invalid signing, stale epochs, and corrupt vote fields.
+- A non-terminating safety oracle that separates the $F_e < W_e/3$ assumption from observed conflicting valid confirmations.
 
 ### Not yet implemented
 
-- Concrete Byzantine authority deviations and safety-oracle checks (Task 04); selected Byzantine authorities still preserve honest behavior.
 - Multiple simultaneous profiles/collusion groups within one actor role.
 - Actor-class-aware attack targeting: honest-only, Byzantine-only, and mixed targets.
-- Rejection-reason telemetry beyond user `TransferOrder` validation, including malformed confirmations and Byzantine authority votes.
+- Rejection-reason telemetry for malformed confirmation fields beyond the implemented Byzantine authority-vote cases.
 - A complete Byzantine experiment matrix and measured figures.
 - Production cryptography, production settlement, durable crash recovery, or a physical Android/Raspberry-Pi testbed.
 

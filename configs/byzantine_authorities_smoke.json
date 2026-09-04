@@ -1,0 +1,24 @@
+{
+  "seed": 21,
+  "users": {
+    "selection": {
+      "count": 0
+    },
+    "profile": {
+      "behavior": "honest"
+    }
+  },
+  "authorities": {
+    "selection": {
+      "count": 1
+    },
+    "profile": {
+      "activation": "always",
+      "behavior": "silent",
+      "probability": 1.0,
+      "parameters": {
+        "collusion_group": "group-1"
+      }
+    }
+  }
+}

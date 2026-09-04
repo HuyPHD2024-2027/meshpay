@@ -53,7 +53,7 @@ completed
 - Counters: `meshpay/benchmark/payment_metrics.py` under `byzantine_actions`.
 - Focused behavioral evidence: `tests/test_byzantine_user_behaviors.py`.
 - Reproducible smoke input: `configs/byzantine_users_smoke.json`.
-- Resolved metadata now states `behavior_implementation.users = implemented` and `behavior_implementation.authorities = foundation_only`.
+- At Task 03 completion, authority behavior remained foundation-only. Task 04 subsequently changed `behavior_implementation.authorities` to `implemented`.
 
 ## Research interpretation
 
@@ -66,4 +66,4 @@ completed
 - No privileged Mininet-WiFi emulation was run in this task. Task 06 owns the transport-valid Byzantine-user smoke run and must inspect `benchmark_config.json`, `byzantine_metadata.json`, `payment.log`, `benchmark.json`, `network_raw.jsonl`, and router logs.
 - A flood is currently a bounded exact-replay workload. A future profile parameter may add distinct invalid or valid flood objects if the experiment needs separate validation-cost and deduplication-cost treatments.
 - The configuration currently assigns one profile per actor role; mixed user profiles and explicit collusion groups remain future matrix work.
-- Task 04 is next: implement Byzantine authority deviations and the conflicting-certificate safety oracle.
+- Task 04 subsequently implemented Byzantine authority deviations and the conflicting-certificate safety oracle.

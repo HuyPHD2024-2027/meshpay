@@ -90,6 +90,7 @@ class Client(Station):
         self.signed_transfer_orders: Dict[str, Dict[str, SignedTransferOrder]] = {}
 
         self.confirmation_orders: Dict[str, ConfirmationOrder] = {}
+        self.signed_transfer_decisions: Dict[tuple[str, str], Dict[str, object]] = {}
 
     def _after_transfer_created(self, order: TransferOrder) -> TransferOrder:
         """Extension hook for explicit client subclasses.
@@ -170,33 +171,53 @@ class Client(Station):
             pending = self.pending_transfers.get(order_id)
 
             if pending is None:
+                self._record_signed_transfer_decision(signed, False, "unknown_or_finalized_order")
                 return None
 
             if order.sender not in self.accounts:
+                self._record_signed_transfer_decision(signed, False, "sender_not_hosted")
                 return None
 
             if order.sequence_number != pending.sequence_number:
+                self._record_signed_transfer_decision(signed, False, "sequence_mismatch")
                 return None
 
             signatures_for_order = self.signed_transfer_orders.setdefault(order_id, {})
 
             vote = signed.authority_vote
+            current_snapshot = self.weight_registry.current_snapshot()
+            if vote.epoch < current_snapshot.epoch:
+                self._record_signed_transfer_decision(signed, False, "stale_epoch")
+                return None
             snapshot = self.weight_registry.snapshot_for_epoch(vote.epoch)
-            if snapshot is None or not verify_authority_vote(order, vote, snapshot):
+            if snapshot is None:
+                self._record_signed_transfer_decision(signed, False, "unknown_epoch")
+                return None
+            if vote.epoch != current_snapshot.epoch:
+                self._record_signed_transfer_decision(signed, False, "stale_epoch")
+                return None
+            if not verify_authority_vote(order, vote, snapshot):
+                self._record_signed_transfer_decision(signed, False, "invalid_authority_vote")
                 return None
             if signatures_for_order:
                 existing_epoch = next(iter(signatures_for_order.values())).authority_vote.epoch
                 if existing_epoch != vote.epoch:
+                    self._record_signed_transfer_decision(signed, False, "mixed_vote_epochs")
                     return None
+            if vote.authority in signatures_for_order:
+                self._record_signed_transfer_decision(signed, False, "duplicate_authority_vote")
+                return None
             signatures_for_order[vote.authority] = signed
 
             votes = [item.authority_vote for item in signatures_for_order.values()]
             if not has_weighted_quorum(pending, votes, snapshot):
+                self._record_signed_transfer_decision(signed, True, "vote_collected")
                 return None
             if not self._allow_confirmation_creation(
                 pending,
                 list(signatures_for_order.values()),
             ):
+                self._record_signed_transfer_decision(signed, True, "quorum_collected_confirmation_withheld")
                 return None
 
             confirmation = ConfirmationOrder(
@@ -223,7 +244,34 @@ class Client(Station):
             self.signed_transfer_orders.pop(order_id, None)
             self.pending_by_account.pop(pending.sender, None)
 
+            self._record_signed_transfer_decision(signed, True, "quorum_reached")
+
             return confirmation
+
+    def _record_signed_transfer_decision(
+        self,
+        signed: SignedTransferOrder,
+        accepted: bool,
+        reason: str,
+    ) -> None:
+        vote = signed.authority_vote
+        self.signed_transfer_decisions[(str(signed.order_id), str(vote.authority))] = {
+            "accepted": bool(accepted),
+            "reason": str(reason),
+            "order_id": str(signed.order_id),
+            "authority": str(vote.authority),
+            "epoch": vote.epoch,
+            "weight_units": vote.weight_units,
+        }
+
+    def signed_transfer_decision_for(
+        self,
+        order_id: str,
+        authority: str,
+    ) -> Dict[str, object] | None:
+        with self._lock:
+            decision = self.signed_transfer_decisions.get((str(order_id), str(authority)))
+            return dict(decision) if decision is not None else None
 
     def handle_confirmation(self, confirmation: ConfirmationOrder) -> bool:
         """Apply a ConfirmationOrder if this station hosts the recipient account."""
@@ -239,6 +287,8 @@ class Client(Station):
 
             snapshot = self.weight_registry.snapshot_for_epoch(confirmation.quorum_epoch)
             if snapshot is None:
+                return False
+            if confirmation.quorum_epoch != self.weight_registry.current_snapshot().epoch:
                 return False
             if (
                 confirmation.total_weight_units != snapshot.total_weight_units

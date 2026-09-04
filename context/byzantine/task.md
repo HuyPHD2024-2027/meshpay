@@ -109,21 +109,21 @@ Evaluate omission, equivocation, invalid signing, and stale-state behavior as By
 
 ### Changes
 
-- Implement authority profiles: `silent`, `selective_withhold`, `delay`, `equivocate`, `sign_invalid`, `stale_epoch`, and `corrupt_vote`.
-- Keep honest authority validation untouched.
-- Make collusion groups and conflicting-order choice deterministic.
-- Record every attempted vote and whether clients accept it.
-- Add a safety oracle keyed by `(payer, sequence, epoch)` that records conflicting orders, signed weight for each conflict, candidate confirmations, and cryptographically/protocol-valid confirmations.
-- Detect and report two conflicting valid confirmations as a safety violation without terminating before artifacts are flushed.
-- Record time-varying Byzantine, honest, reachable, and signed voting weight because authority weights are dynamic.
+- [x] Implement authority profiles: `silent`, `selective_withhold`, `delay`, `equivocate`, `sign_invalid`, `stale_epoch`, and `corrupt_vote`.
+- [x] Keep honest authority validation unchanged and place all deviations in `ByzantineAuthority` hooks.
+- [x] Make activation, probability, collusion-group labels, and conflicting-order choice deterministic.
+- [x] Record every attempted Byzantine vote action and whether the payer-hosting client accepts or rejects the returned vote.
+- [x] Add a safety oracle keyed by `(payer, sequence, epoch)` that records conflicting orders, signed weight for each conflict, candidate confirmations, and cryptographically/protocol-valid confirmations.
+- [x] Detect and report two conflicting valid confirmations as a safety violation without terminating execution.
+- [x] Record time-varying Byzantine, honest, reachable, and signed voting weight; leave reachability null unless a measured isolation sample is supplied.
 
 ### Tests
 
-- Silent/withholding authorities affect liveness but emit no forged vote.
-- Bad signatures, wrong weights, wrong committee digests, and stale epochs are rejected.
-- Below-bound equivocation cannot produce two strict quorums when correct authorities do not equivocate.
-- Above-bound scripted collusion is tested as a loss-of-assumption scenario; report whether a concrete violation is observed.
-- Duplicate votes never add weight twice.
+- [x] Silent/withholding authorities affect liveness but emit no forged vote.
+- [x] Bad signatures, wrong weights, wrong total weights, wrong committee digests, forged authority identities, and stale epochs are rejected.
+- [x] Below-bound equivocation cannot produce two strict quorums when correct authorities do not equivocate.
+- [x] Above-bound scripted collusion is tested as a loss-of-assumption scenario and separately reports whether a concrete violation is observed.
+- [x] Duplicate votes never add weight twice at the client or safety oracle.
 
 ### Impact
 

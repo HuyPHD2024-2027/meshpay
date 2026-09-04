@@ -12,6 +12,7 @@ from .byzantine_profiles import (
     UserBehavior,
     load_byzantine_plan,
 )
+from .safety_oracle import ByzantineSafetyOracle
 
 __all__ = [
     "ActivationPhase",
@@ -22,6 +23,7 @@ __all__ = [
     "ByzantineClient",
     "ByzantineTransferAttempt",
     "ByzantinePlan",
+    "ByzantineSafetyOracle",
     "SelectionSpec",
     "UserBehavior",
     "load_byzantine_plan",

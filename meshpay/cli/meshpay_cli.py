@@ -21,6 +21,7 @@ from meshpay.offline.virtual_accounts import account_host
 from meshpay.mininet_cmd import safe_node_cmd, node_cmd_lock
 
 from meshpay.offline.dtn_adapter import DTNAdapter
+from meshpay.offline.byzantine_nodes.safety_oracle import ByzantineSafetyOracle
 from meshpay.types.transaction import (
     ConfirmationOrder,
     SignedTransferOrder,
@@ -130,10 +131,23 @@ class MeshPayRuntime:
         self._control_connection_locks: dict[str, threading.Lock] = {
             node.name: threading.Lock() for node in self.nodes
         }
+        self._byzantine_phase_schedule: dict[str, float | str] | None = None
         for node in self.nodes:
             set_sink = getattr(node, "set_byzantine_event_sink", None)
             if callable(set_sink):
                 set_sink(self.record_event)
+        registry = getattr(self.clients[0], "weight_registry", None) if self.clients else None
+        self.safety_oracle = (
+            ByzantineSafetyOracle(
+                snapshot_for_epoch=registry.snapshot_for_epoch,
+                byzantine_authorities=[
+                    node.name for node in self.authorities
+                    if bool(getattr(node, "is_byzantine", False))
+                ],
+                event_sink=self.record_event,
+            )
+            if registry is not None else None
+        )
 
     def start(self) -> None:
         self.started_at = time.time()
@@ -145,6 +159,34 @@ class MeshPayRuntime:
         self.start_delivery_listener()
         self.start_dtn_routers()
         time.sleep(2)
+
+    def configure_byzantine_phase_schedule(
+        self,
+        *,
+        started_at: float,
+        attack: str,
+        tpre: float,
+        tatk: float,
+    ) -> None:
+        self._byzantine_phase_schedule = {
+            "started_at": float(started_at),
+            "attack": str(attack),
+            "tpre": float(tpre),
+            "tatk": float(tatk),
+        }
+
+    def current_byzantine_phase(self, fallback: str = "unknown") -> str:
+        schedule = self._byzantine_phase_schedule
+        if schedule is None:
+            return str(fallback)
+        if schedule["attack"] == "none":
+            return "always"
+        elapsed = max(0.0, time.time() - float(schedule["started_at"]))
+        if elapsed < float(schedule["tpre"]):
+            return "pre_attack"
+        if elapsed < float(schedule["tpre"]) + float(schedule["tatk"]):
+            return "during_attack"
+        return "post_attack"
 
     def stop(self) -> None:
         self.flush_payload_batches()
@@ -580,6 +622,7 @@ class MeshPayRuntime:
                 )
 
             payload = DTNAdapter.to_payload(order)
+            payload["_meshpay_phase"] = byzantine_phase
             if bool(getattr(attempt, "is_byzantine_action", False)):
                 payload = dict(payload)
                 payload["_meshpay_byzantine_action"] = {
@@ -1101,6 +1144,15 @@ class MeshPayRuntime:
 
         self.record_event(delivery_event)
 
+        phase = self.current_byzantine_phase(
+            str(payload.get("_meshpay_phase", "unknown"))
+        )
+        set_phase = getattr(node, "set_byzantine_phase", None)
+        if callable(set_phase):
+            set_phase(phase)
+        if self.safety_oracle is not None:
+            self.safety_oracle.observe(obj, phase=phase)
+
         accepted_before = False
 
         if isinstance(obj, ConfirmationOrder):
@@ -1135,6 +1187,36 @@ class MeshPayRuntime:
                         "outcome_stage": "authority_validation",
                     }
                 )
+
+        if isinstance(obj, SignedTransferOrder):
+            vote = obj.authority_vote
+            action = payload.get("_meshpay_byzantine_action")
+            decision_lookup = getattr(node, "signed_transfer_decision_for", None)
+            decision = (
+                decision_lookup(order_id, str(vote.authority))
+                if callable(decision_lookup) else None
+            )
+            if isinstance(action, dict) and decision is not None:
+                accepted = bool(decision.get("accepted"))
+                self.record_event({
+                    "event": (
+                        "byzantine_action_accepted"
+                        if accepted else "byzantine_action_rejected"
+                    ),
+                    "actor": action.get("actor", str(vote.authority)),
+                    "actor_role": "authority",
+                    "behavior": action.get("behavior", action.get("action")),
+                    "action": action.get("action"),
+                    "order_id": order_id,
+                    "sequence_number": obj.transfer_order.sequence_number,
+                    "phase": action.get("phase", phase),
+                    "reason": decision.get("reason", "unknown"),
+                    "attempt_reason": action.get("attempt_reason"),
+                    "client": node.name,
+                    "epoch": vote.epoch,
+                    "weight_units": vote.weight_units,
+                    "outcome_stage": "client_vote_validation",
+                })
 
         if isinstance(obj, ConfirmationOrder):
             accepted_after = order_id in getattr(node, "confirmation_orders", {})
@@ -1182,6 +1264,11 @@ class MeshPayRuntime:
         if isinstance(obj, SignedTransferOrder):
             order = obj.transfer_order
             dst = account_host(order.sender)
+            action_lookup = getattr(src_node, "action_for_order", None)
+            action = action_lookup(str(order.order_id)) if callable(action_lookup) else None
+            if action is not None:
+                payload["_meshpay_byzantine_action"] = action
+                payload["_meshpay_phase"] = action.get("phase", "unknown")
 
             self.record_event(
                 {
@@ -1248,6 +1335,18 @@ class MeshPayRuntime:
                 )
 
             return
+
+    def safety_report(self) -> dict:
+        if self.safety_oracle is None:
+            return {
+                "safety_violation_observed": False,
+                "violating_keys": [],
+                "case_count": 0,
+                "cases": [],
+                "weight_timeline": [],
+                "note": "No weight registry was available to the runtime.",
+            }
+        return self.safety_oracle.report()
 
     def ensure_payment_log(self) -> None:
         """Create the compatibility payment.log file if it does not exist.

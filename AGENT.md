@@ -12,7 +12,7 @@ Work through `context/byzantine/task.md` in order. After every task, create or u
 
 - `meshpay/offline/nodes/client.py`: honest client behavior and confirmation assembly.
 - `meshpay/offline/nodes/authority.py`: honest transfer validation, authority voting, and confirmation application.
-- `meshpay/offline/byzantine_nodes/`: explicit Byzantine client/authority subclasses and behavior profiles; user behaviors are implemented, while Byzantine authority deviations are Task 04.
+- `meshpay/offline/byzantine_nodes/`: implemented Byzantine client/authority profiles plus the conflicting-certificate safety oracle.
 - `meshpay/offline/quorum.py`: authority vote verification and strict weighted quorum (`3 * signed_weight > 2 * total_weight`).
 - `meshpay/offline/weighted_quorum.py`: run-scoped performance-weighted authority snapshots.
 - `dtn/`: payload-agnostic store-carry-forward routing and bundle storage.

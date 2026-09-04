@@ -556,6 +556,7 @@ def collect_payment_metrics(
             if e.get("order_id") is not None
         }),
         "by_behavior": {},
+        "by_actor_role": {},
         "by_reason": {},
         "by_phase": {},
         "note": (
@@ -567,12 +568,17 @@ def collect_payment_metrics(
         status = str(event["event"]).removeprefix("byzantine_action_")
         byzantine_actions[status] += 1
         behavior = str(event.get("behavior", "unknown"))
+        actor_role = str(event.get("actor_role", "unknown"))
         reason = str(event.get("reason", "unknown"))
         phase = str(event.get("phase", "unknown"))
         behavior_row = byzantine_actions["by_behavior"].setdefault(
             behavior, {"attempted": 0, "accepted": 0, "rejected": 0}
         )
         behavior_row[status] += 1
+        role_row = byzantine_actions["by_actor_role"].setdefault(
+            actor_role, {"attempted": 0, "accepted": 0, "rejected": 0}
+        )
+        role_row[status] += 1
         byzantine_actions["by_reason"][reason] = (
             byzantine_actions["by_reason"].get(reason, 0) + 1
         )

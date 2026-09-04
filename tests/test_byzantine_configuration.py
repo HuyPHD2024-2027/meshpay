@@ -79,7 +79,7 @@ def test_plan_resolution_records_user_fraction_and_authority_weight(tmp_path):
     assert resolved["authorities"]["byzantine_weight_fraction"] == 0.25
     assert resolved["behavior_implementation"] == {
         "users": "implemented",
-        "authorities": "foundation_only",
+        "authorities": "implemented",
     }
     assert resolved["users"]["actors"][resolved["users"]["byzantine"][0]]["seed"] > 0
     assert resolved == plan.resolve(

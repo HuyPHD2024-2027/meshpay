@@ -99,6 +99,14 @@ class Authority(Station):
         """
         return signed
 
+    def _allow_conflicting_pending(
+        self,
+        order: TransferOrder,
+        existing_order: TransferOrder,
+    ) -> bool:
+        """Return whether a valid same-account conflict may be signed."""
+        return False
+
     def register_account(self, account_address: str, balance: int = 0) -> None:
         """Register or reset an account in the authority's off-chain state."""
         with self._lock:
@@ -143,12 +151,13 @@ class Authority(Station):
                     )
                     return existing_pending
 
-                self._record_transfer_decision(
-                    order,
-                    accepted=False,
-                    reason="conflicting_pending_transfer",
-                )
-                return None
+                if not self._allow_conflicting_pending(order, existing_order):
+                    self._record_transfer_decision(
+                        order,
+                        accepted=False,
+                        reason="conflicting_pending_transfer",
+                    )
+                    return None
 
             self._refresh_weight_state()
             snapshot = self.weight_registry.current_snapshot()
@@ -289,14 +298,6 @@ class Authority(Station):
         if order.sequence_number <= sender_account.sequence_number:
             return False, "stale_sequence"
 
-        existing_pending = sender_account.pending_confirmation
-
-        if existing_pending is not None:
-            existing_order = existing_pending.transfer_order
-
-            if str(existing_order.order_id) != str(order.order_id):
-                return False, "conflicting_pending_transfer"
-
         return True, "valid"
 
     def _validate_transfer(self, order: TransferOrder) -> bool:
@@ -318,6 +319,8 @@ class Authority(Station):
 
         snapshot = self.weight_registry.snapshot_for_epoch(confirmation.quorum_epoch)
         if snapshot is None:
+            return False
+        if confirmation.quorum_epoch != self.weight_registry.current_snapshot().epoch:
             return False
 
         if (
