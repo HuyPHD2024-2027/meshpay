@@ -1,0 +1,104 @@
+% Byzantine actor section for the MeshPay Beamer presentation.
+% Include after the system/security model and before measured Byzantine results:
+%   \input{context/byzantine_actors}
+
+\begin{frame}{Byzantine actors: explicit adversarial behaviour}
+  \small
+  \begin{columns}[T,onlytextwidth]
+    \column{0.48\textwidth}
+      {\color{Blue}\bfseries Byzantine users}
+      \begin{itemize}\setlength\itemsep{0.16cm}
+        \item equivocate with conflicting transfers for one sequence;
+        \item replay transfers or confirmations;
+        \item submit invalid signatures, amounts, or overspending orders;
+        \item withhold a confirmation after collecting votes;
+        \item generate high-rate valid or invalid workload traffic.
+      \end{itemize}
+
+    \column{0.48\textwidth}
+      {\color{Purple}\bfseries Byzantine authorities}
+      \begin{itemize}\setlength\itemsep{0.16cm}
+        \item remain silent or selectively withhold votes;
+        \item delay valid responses;
+        \item sign conflicting or invalid transfers;
+        \item replay stale-epoch votes;
+        \item forge weight metadata or send corrupt responses.
+      \end{itemize}
+  \end{columns}
+
+  \vspace{0.18cm}
+  \keybox{navybox}{\centering\bfseries
+    Honest validation is never disabled: every malicious attempt is logged,
+    verified, and classified as accepted or rejected.}
+\end{frame}
+
+\begin{frame}{The one-third threshold applies to authority weight}
+  \small
+  \begin{columns}[T,onlytextwidth]
+    \column{0.58\textwidth}
+      Let $W_e$ be total authority weight, $F_e$ Byzantine authority weight,
+      and $q_e$ the certificate threshold. MeshPay requires
+      \[
+        3q_e > 2W_e.
+      \]
+      The quorum-intersection safety argument assumes
+      \[
+        \boxed{F_e < W_e/3}.
+      \]
+
+      If $F_e \ge W_e/3$, the assumption is exceeded, but an experiment must
+      still demonstrate whether two conflicting valid certificates are formed.
+
+    \column{0.38\textwidth}
+      \keybox{goldbox}{
+        \centering
+        {\color{Red}\bfseries Important distinction}\par
+        \vspace{0.12cm}
+        Users do not carry authority voting weight. Therefore, more than one
+        third Byzantine users is not a quorum-safety threshold. It is primarily
+        a workload, congestion, and liveness stress condition.
+      }
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Byzantine emulation methodology}
+  \small
+  \begin{enumerate}\setlength\itemsep{0.22cm}
+    \item \textbf{Assign actors deterministically:} record actor role,
+      behaviour profile, seed, epoch, and actual Byzantine authority weight.
+    \item \textbf{Activate behaviour by phase:} before, during, or after the
+      network attack, using reproducible action schedules.
+    \item \textbf{Cross internal and network faults:} apply packet loss,
+      authority isolation, or targeted load to honest-only, Byzantine-only,
+      and mixed targets.
+    \item \textbf{Preserve evidence:} log attempted behaviour, rejection reason,
+      reachable weight, payment-funnel progress, traffic, cleanup, and recovery.
+    \item \textbf{Detect safety precisely:} search for two conflicting valid
+      confirmations for the same payer and sequence; zero throughput is a
+      liveness failure, not a safety violation.
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Planned Byzantine experiments and figures}
+  \small
+  \begin{tabularx}{\textwidth}{>{\bfseries}p{0.23\textwidth}XX}
+    \toprule
+    Study & Independent variable & Primary evidence \\
+    \midrule
+    Byzantine users & User fraction from $0$ to $0.75$ &
+      Confirmation, acceptance, latency, rejection, backlog, and overhead \\
+    \addlinespace[0.12cm]
+    Byzantine authorities & Actual Byzantine voting weight below and above $W_e/3$ &
+      Reachable weight, conflicting votes, valid certificates, and liveness \\
+    \addlinespace[0.12cm]
+    Combined attacks & Packet loss, isolation, and load targeting honest,
+      Byzantine, or mixed actors & Phase throughput, funnel, recovery, traffic,
+      and target impact \\
+    \bottomrule
+  \end{tabularx}
+
+  \vspace{0.25cm}
+  \keybox{bluebox}{\centering
+    One seed is used for implementation smoke tests; final comparisons use five
+    independent seeds and configuration-matched raw artifacts.}
+\end{frame}
