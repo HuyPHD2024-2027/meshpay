@@ -33,6 +33,13 @@ from mn_wifi.net import Mininet_wifi
 from mn_wifi.wmediumdConnector import interference
 
 from attacks.controller import BenchmarkAttack
+from attacks.actor_targeting import (
+    actor_catalog,
+    classify_names,
+    composition_of,
+    select_actor_targets,
+)
+from attacks.authority_isolation import select_isolated_authorities
 from attacks.targeted_load import required_accounts_per_station_for_targeted_load
 from meshpay.benchmark.payment_metrics import collect_payment_metrics
 from meshpay.benchmark.network_metrics import collect_network_metrics
@@ -96,7 +103,12 @@ class MeshPayBenchmarkConfig:
     attack_tatk: float
     attack_tpost: float
     attack_target_count: str
+    target_composition: str
+    target_role: str
     attack_load_rate: float
+    load_source_composition: str
+    load_destination_composition: str
+    load_destination_count: str
     isolation_mode: str
     isolation_reachable_power: float
     isolation_loss_probability: float
@@ -105,6 +117,7 @@ class MeshPayBenchmarkConfig:
     weight_epoch_size: int
     max_voting_power_share: float
     byzantine_config: Path | None
+    run_fingerprint: str | None
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -208,6 +221,17 @@ class MeshPayBenchmarkConfig:
 
         if self.attack_load_rate < 0:
             raise ValueError("--attack-load-rate must be >= 0")
+
+        if self.target_composition not in {"honest", "byzantine", "mixed"}:
+            raise ValueError("--target-composition must be honest, byzantine, or mixed")
+        if self.target_role not in {"user", "authority", "both"}:
+            raise ValueError("--target-role must be user, authority, or both")
+        for value, option in (
+            (self.load_source_composition, "--load-source-composition"),
+            (self.load_destination_composition, "--load-destination-composition"),
+        ):
+            if value not in {"honest", "byzantine", "mixed"}:
+                raise ValueError(f"{option} must be honest, byzantine, or mixed")
 
         if self.isolation_mode not in {"cut", "loss", "range"}:
             raise ValueError("--isolation-mode must be one of: cut, loss, range")
@@ -412,12 +436,41 @@ def parse_args() -> argparse.Namespace:
         default="auto",
         help="Number of random nodes to attack, all nodes with 'all', or all nodes with 'auto'.",
     )
+    parser.add_argument(
+        "--target-composition",
+        choices=["honest", "byzantine", "mixed"],
+        default="honest",
+        help="Actor class targeted by the network attack.",
+    )
+    parser.add_argument(
+        "--target-role",
+        choices=["user", "authority", "both"],
+        default="both",
+        help="Actor role eligible for packet-loss targeting.",
+    )
 
     parser.add_argument(
         "--attack-load-rate",
         type=float,
         default=0.0,
         help="Targeted MeshPay payment submissions per second during load attacks. 0 means use payment rate.",
+    )
+    parser.add_argument(
+        "--load-source-composition",
+        choices=["honest", "byzantine", "mixed"],
+        default=None,
+        help="Load-source class; defaults to --target-composition.",
+    )
+    parser.add_argument(
+        "--load-destination-composition",
+        choices=["honest", "byzantine", "mixed"],
+        default=None,
+        help="Destination-authority class; defaults to --target-composition.",
+    )
+    parser.add_argument(
+        "--load-destination-count",
+        default="all",
+        help="Number of destination authorities for targeted load.",
     )
     parser.add_argument(
         "--isolation-mode", choices=["cut", "loss", "range"], default="cut",
@@ -455,6 +508,7 @@ def parse_args() -> argparse.Namespace:
             "Omit for an all-honest run."
         ),
     )
+    parser.add_argument("--run-fingerprint", default=None, help=argparse.SUPPRESS)
 
     return parser.parse_args()
 
@@ -518,7 +572,12 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         attack_tatk=args.attack_tatk,
         attack_tpost=args.attack_tpost,
         attack_target_count=args.attack_target_count,
+        target_composition=args.target_composition,
+        target_role=args.target_role,
         attack_load_rate=args.attack_load_rate,
+        load_source_composition=(args.load_source_composition or args.target_composition),
+        load_destination_composition=(args.load_destination_composition or args.target_composition),
+        load_destination_count=args.load_destination_count,
         isolation_mode=args.isolation_mode,
         isolation_reachable_power=args.isolation_reachable_power,
         isolation_loss_probability=args.isolation_loss_probability,
@@ -530,6 +589,7 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         weight_epoch_size=args.weight_epoch_size,
         max_voting_power_share=args.max_voting_power_share,
         byzantine_config=(Path(args.byzantine_config) if args.byzantine_config else None),
+        run_fingerprint=args.run_fingerprint,
     )
 
     config.validate()
@@ -583,20 +643,101 @@ def resolve_byzantine_metadata(config: MeshPayBenchmarkConfig) -> dict[str, Any]
 def config_with_byzantine_metadata(
     config: MeshPayBenchmarkConfig,
     byzantine_metadata: dict[str, Any],
+    attack_target_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     data = config.to_dict()
     data["byzantine"] = byzantine_metadata
+    data["attack_target_plan"] = attack_target_plan
     return data
+
+
+def resolve_attack_target_plan(
+    config: MeshPayBenchmarkConfig,
+    byzantine_metadata: dict[str, Any],
+) -> dict[str, Any]:
+    users = [f"sta{i}" for i in range(1, config.clients + 1)]
+    authorities = [f"auth{i}" for i in range(1, config.authorities + 1)]
+    catalog = actor_catalog(users, authorities, byzantine_metadata)
+    result: dict[str, Any] = {
+        "schema_version": 1,
+        "attack": config.attack,
+        "catalog": catalog,
+        "primary": None,
+        "load_sources": None,
+        "load_destination_authorities": None,
+    }
+    if config.attack == "none":
+        return result
+
+    if config.attack == "authority-isolation":
+        authority_rows = [row for row in catalog if row["role"] == "authority"]
+        eligible = [
+            row["name"] for row in authority_rows
+            if config.target_composition == "mixed"
+            or row["actor_class"] == config.target_composition
+        ]
+        explicit = config.isolation_targets
+        selection = select_isolated_authorities(
+            authorities,
+            byzantine_metadata["authorities"]["weights"],
+            config.isolation_reachable_power,
+            config.seed,
+            explicit_targets=explicit,
+            eligible_targets=eligible,
+            target_composition=config.target_composition,
+            actor_classes={row["name"]: row["actor_class"] for row in authority_rows},
+        )
+        records = classify_names(selection["isolated_authorities"], catalog)
+        result["primary"] = {
+            **selection,
+            "target_role": "authority",
+            "selected_target_count": len(records),
+            "targets": [row["name"] for row in records],
+            "target_records": records,
+            "requested_composition": config.target_composition,
+            "realized_composition": composition_of(records),
+        }
+    else:
+        result["primary"] = select_actor_targets(
+            catalog,
+            composition=config.target_composition,
+            role=config.target_role,
+            target_count=config.attack_target_count,
+            seed=config.seed,
+            label=f"{config.attack}:primary",
+        )
+    if config.attack in {"load", "packetloss-load"}:
+        result["load_sources"] = select_actor_targets(
+            catalog,
+            composition=config.load_source_composition,
+            role="user",
+            target_count=config.attack_target_count,
+            seed=config.seed,
+            label=f"{config.attack}:load-sources",
+        )
+        result["load_destination_authorities"] = select_actor_targets(
+            catalog,
+            composition=config.load_destination_composition,
+            role="authority",
+            target_count=config.load_destination_count,
+            seed=config.seed,
+            label=f"{config.attack}:load-destinations",
+        )
+    return result
 
 
 def write_metadata(
     config: MeshPayBenchmarkConfig,
     byzantine_metadata: dict[str, Any],
+    attack_target_plan: dict[str, Any] | None = None,
 ) -> None:
     metadata_path = config.log_dir / "benchmark_config.json"
 
     with metadata_path.open("w", encoding="utf-8") as f:
-        json.dump(config_with_byzantine_metadata(config, byzantine_metadata), f, indent=2, sort_keys=True)
+        json.dump(
+            config_with_byzantine_metadata(config, byzantine_metadata, attack_target_plan),
+            f, indent=2, sort_keys=True,
+        )
         f.write("\n")
 
     with (config.log_dir / "byzantine_metadata.json").open("w", encoding="utf-8") as f:
@@ -1228,7 +1369,8 @@ def topology(config: MeshPayBenchmarkConfig) -> None:
     router_file = router_file_for(config.routing)
     prepare_log_dir(config)
     byzantine_metadata = resolve_byzantine_metadata(config)
-    write_metadata(config, byzantine_metadata)
+    attack_target_plan = resolve_attack_target_plan(config, byzantine_metadata)
+    write_metadata(config, byzantine_metadata, attack_target_plan)
 
     net = Mininet_wifi(link=wmediumd, wmediumd_mode=interference)
 
@@ -1298,6 +1440,7 @@ def topology(config: MeshPayBenchmarkConfig) -> None:
             tatk=config.attack_tatk,
             tpost=config.attack_tpost,
             target_count=config.attack_target_count,
+            target_plan=attack_target_plan,
             load_rate=attack_load_rate,
             seed=config.seed,
             authority_nodes=authorities,
@@ -1368,12 +1511,15 @@ def topology(config: MeshPayBenchmarkConfig) -> None:
             log_dir=config.log_dir,
             started_at=started_at,
             ended_at=ended_at,
+            actor_catalog=attack_target_plan["catalog"],
         )
 
         report = {
             "payment_metrics": payment_metrics,
             "network_metrics": network_metrics,
-            "config": config_with_byzantine_metadata(config, byzantine_metadata),
+            "config": config_with_byzantine_metadata(
+                config, byzantine_metadata, attack_target_plan,
+            ),
             "timing": {
                 "started_at": started_at,
                 "traffic_started_at": started_at,

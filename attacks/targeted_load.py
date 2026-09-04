@@ -70,12 +70,14 @@ class SyntheticLoadInjector:
         destination_nodes: Sequence,
         rate: float,
         seed: int,
+        authority_targets: Sequence = (),
         amount: int = 1,
         max_workers: int | None = None,
     ) -> None:
         self.runtime = runtime
         self.source_nodes = list(source_nodes)
         self.destination_nodes = list(destination_nodes)
+        self.authority_targets = list(authority_targets)
         self.rate = float(rate) if float(rate) > 0 else DEFAULT_TARGETED_LOAD_TPS
         self.amount = int(amount)
         self.max_workers = max_workers
@@ -222,6 +224,7 @@ class SyntheticLoadInjector:
                     sender_account=sender_account,
                     recipient_account=recipient_account,
                     amount=self.amount,
+                    authority_targets=[node.name for node in self.authority_targets],
                 )
             with self._lock:
                 self._sequence += 1
@@ -235,6 +238,7 @@ class SyntheticLoadInjector:
                     "recipient": recipient_account,
                     "sender_host": host,
                     "recipient_host": account_host(recipient_account),
+                    "authority_targets": [node.name for node in self.authority_targets],
                     "amount": self.amount,
                     "rate": self.rate,
                 }

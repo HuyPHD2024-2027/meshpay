@@ -11,6 +11,7 @@ def collect_network_metrics(
     log_dir: Path | str,
     started_at: float | None = None,
     ended_at: float | None = None,
+    actor_catalog: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     log_dir = Path(log_dir)
     raw_file = log_dir / "network_raw.jsonl"
@@ -109,6 +110,12 @@ def collect_network_metrics(
         tx_dropped_total += tx_d
         rx_errors_total += rx_e
         tx_errors_total += tx_e
+        node_totals[node] = {
+            "rx_bytes": rx_b, "tx_bytes": tx_b,
+            "rx_packets": rx_p, "tx_packets": tx_p,
+            "rx_dropped": rx_d, "tx_dropped": tx_d,
+            "rx_errors": rx_e, "tx_errors": tx_e,
+        }
 
     network_rx_plus_tx_bytes_total = rx_bytes_total + tx_bytes_total
     network_rx_plus_tx_packets_total = rx_packets_total + tx_packets_total
@@ -276,8 +283,31 @@ def collect_network_metrics(
         "tx_plus_rx_packets_rate": (tx_packets_total + rx_packets_total) / total_duration if total_duration > 0 else 0.0,
     }
 
+    classification = {
+        str(row["name"]): {
+            "actor_class": str(row["actor_class"]),
+            "role": str(row["role"]),
+        }
+        for row in (actor_catalog or [])
+    }
+    by_actor_class: dict[str, dict[str, int]] = {}
+    by_role: dict[str, dict[str, int]] = {}
+    for node, totals in node_totals.items():
+        labels = classification.get(node, {"actor_class": "unknown", "role": "unknown"})
+        for group, key in ((by_actor_class, labels["actor_class"]), (by_role, labels["role"])):
+            row = group.setdefault(key, {field: 0 for field in totals})
+            for field, value in totals.items():
+                row[field] += value
+
     return {
         "per_node_time_series": per_node_ts,
         "aggregate_time_series": aggregate_ts,
         "summary": summary,
+        "node_totals": node_totals,
+        "traffic_by_actor_class": by_actor_class,
+        "traffic_by_role": by_role,
+        "classification_note": (
+            "Interface counters are attributed to the node actor class/role; "
+            "they are network traffic, not malicious-payload goodput."
+        ),
     }

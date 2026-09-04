@@ -29,6 +29,9 @@ def select_isolated_authorities(
     requested_reachable_power: float,
     seed: int,
     explicit_targets: Sequence[str] | None = None,
+    eligible_targets: Sequence[str] | None = None,
+    target_composition: str | None = None,
+    actor_classes: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Choose the frozen isolated set using the live weighted snapshot.
 
@@ -56,11 +59,18 @@ def select_isolated_authorities(
     random.Random(int(seed)).shuffle(seeded_order)
     rank = {name: index for index, name in enumerate(seeded_order)}
 
+    eligible = set(authorities if eligible_targets is None else eligible_targets)
+    unknown_eligible = sorted(eligible - set(authorities))
+    if unknown_eligible:
+        raise ValueError(f"unknown eligible authority targets: {', '.join(unknown_eligible)}")
+
     if explicit_targets is not None:
         isolated = list(dict.fromkeys(str(name) for name in explicit_targets))
         unknown = sorted(set(isolated) - set(authorities))
         if unknown:
             raise ValueError(f"unknown explicit authority targets: {', '.join(unknown)}")
+        if not set(isolated).issubset(eligible):
+            raise ValueError("explicit authority targets do not match the requested actor class")
         candidates = [tuple(isolated)]
         selection = "explicit"
     else:
@@ -68,8 +78,18 @@ def select_isolated_authorities(
             subset
             for size in range(len(authorities) + 1)
             for subset in itertools.combinations(authorities, size)
+            if set(subset).issubset(eligible)
         ]
-        selection = "weighted_subset"
+        selection = "actor_aware_weighted_subset" if eligible_targets is not None else "weighted_subset"
+
+    if target_composition == "mixed":
+        classes = dict(actor_classes or {})
+        candidates = [
+            subset for subset in candidates
+            if {classes.get(name) for name in subset} >= {"honest", "byzantine"}
+        ]
+    if not candidates:
+        raise ValueError("no authority-isolation subset satisfies the requested target composition")
 
     rows: list[tuple[tuple[str, ...], int, float]] = []
     for subset in candidates:
@@ -102,6 +122,7 @@ def select_isolated_authorities(
         "strict_quorum_threshold": STRICT_QUORUM_FRACTION,
         "signed_distance_from_quorum": actual - STRICT_QUORUM_FRACTION,
         "quorum_available": reachable_units * 3 > total * 2,
+        "target_composition": target_composition,
     }
 
 

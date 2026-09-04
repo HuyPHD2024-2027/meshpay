@@ -251,7 +251,19 @@ class ByzantineSafetyOracle:
         with self._lock:
             cases = [self._case_report(key) for key in sorted(self._cases)]
             violating = [case["key"] for case in cases if case["safety_violation"]]
+            known_epochs = [key[2] for key in self._cases]
+            known_epochs.extend(int(row["epoch"]) for row in self.weight_timeline)
+            snapshot = self._snapshot_for_epoch(max(known_epochs, default=0))
+            byzantine_weight = sum(
+                snapshot.weight_for(name) for name in self.byzantine_authorities
+            ) if snapshot is not None else 0
             return {
+                "assumption_holds": (
+                    byzantine_weight * 3 < snapshot.total_weight_units
+                    if snapshot is not None else None
+                ),
+                "byzantine_weight_units": byzantine_weight,
+                "total_weight_units": snapshot.total_weight_units if snapshot is not None else None,
                 "safety_violation_observed": bool(violating),
                 "violating_keys": violating,
                 "case_count": len(cases),

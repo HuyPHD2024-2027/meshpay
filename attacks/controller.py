@@ -13,7 +13,6 @@ from attacks.packet_loss import (
     apply_packet_loss,
     cleanup_packet_loss,
     collect_packet_loss_stats,
-    select_targets,
 )
 from attacks.authority_isolation import (
     STRICT_QUORUM_FRACTION,
@@ -45,6 +44,7 @@ class BenchmarkAttack:
         target_count: str | int,
         load_rate: float,
         seed: int,
+        target_plan: dict | None = None,
         authority_nodes: Sequence = (),
         isolation_mode: str = "cut",
         isolation_reachable_power: float = 1.0,
@@ -63,6 +63,7 @@ class BenchmarkAttack:
         self.tatk = float(tatk)
         self.tpost = float(tpost)
         self.target_count = target_count
+        self.target_plan = dict(target_plan or {})
         self.load_rate = float(load_rate)
         self.seed = int(seed)
         self.authority_nodes = list(authority_nodes)
@@ -82,9 +83,13 @@ class BenchmarkAttack:
         if not 0.0 <= self.isolation_loss_probability <= 1.0:
             raise ValueError("isolation loss probability must be between 0.0 and 1.0")
 
-        self.targets = [] if self.attack_type == "authority-isolation" else select_targets(
-            nodes=self.all_nodes, seed=self.seed, target_count=self.target_count,
-        )
+        node_by_name = {node.name: node for node in self.all_nodes}
+        primary = self.target_plan.get("primary") or {}
+        planned_names = list(primary.get("targets", ()))
+        unknown = sorted(set(planned_names) - set(node_by_name))
+        if unknown:
+            raise ValueError(f"unknown planned attack targets: {', '.join(unknown)}")
+        self.targets = [node_by_name[name] for name in planned_names]
         self.target_names = [node.name for node in self.targets]
 
         self._stop = threading.Event()
@@ -105,6 +110,7 @@ class BenchmarkAttack:
         self._cleanup_lock = threading.RLock()
 
     def metadata(self) -> dict:
+        primary = self.target_plan.get("primary") or {}
         return {
             "attack": self.attack_type,
             "loss_probability": self.loss_probability,
@@ -112,6 +118,13 @@ class BenchmarkAttack:
             "tatk": self.tatk,
             "tpost": self.tpost,
             "target_count": self.target_count,
+            "target_composition": primary.get("target_composition"),
+            "target_role": primary.get("target_role"),
+            "target_records": primary.get("target_records", []),
+            "requested_target_composition": primary.get("requested_composition"),
+            "realized_target_composition": primary.get("realized_composition"),
+            "load_sources": self.target_plan.get("load_sources"),
+            "load_destination_authorities": self.target_plan.get("load_destination_authorities"),
             "target_selection": (
                 (self._isolation_selection or {}).get("selection", "pending_weighted_subset")
                 if self.attack_type == "authority-isolation"
@@ -161,6 +174,10 @@ class BenchmarkAttack:
             "reachable_authorities": (self._isolation_selection or {}).get("reachable_authorities", []),
             "isolated_authority_count": (self._isolation_selection or {}).get("isolated_authority_count", 0),
             "reachable_authority_count": (self._isolation_selection or {}).get("reachable_authority_count"),
+            "isolated_honest_weight_units": (self._last_isolation_reachability_sample or {}).get("isolated_honest_weight_units"),
+            "isolated_byzantine_weight_units": (self._last_isolation_reachability_sample or {}).get("isolated_byzantine_weight_units"),
+            "reachable_honest_weight_units": (self._last_isolation_reachability_sample or {}).get("reachable_honest_weight_units"),
+            "reachable_byzantine_weight_units": (self._last_isolation_reachability_sample or {}).get("reachable_byzantine_weight_units"),
             "isolation_installation": self._isolation_installation,
             "isolation_rule_counters": self._isolation_counters,
             "isolation_positions": self._isolation_positions,
@@ -266,6 +283,14 @@ class BenchmarkAttack:
         )
         reachable = [name for name in snapshot.committee if name not in isolated]
         units = sum(snapshot.weight_for(name) for name in reachable)
+        byzantine = {
+            node.name for node in self.authority_nodes
+            if bool(getattr(node, "is_byzantine", False))
+        }
+        reachable_byzantine = sum(snapshot.weight_for(name) for name in reachable if name in byzantine)
+        reachable_honest = units - reachable_byzantine
+        isolated_byzantine = sum(snapshot.weight_for(name) for name in isolated if name in byzantine)
+        isolated_honest = sum(snapshot.weight_for(name) for name in isolated if name not in byzantine)
         actual = units / snapshot.total_weight_units
         return {
             "time": time.time(),
@@ -281,6 +306,10 @@ class BenchmarkAttack:
             "reachable_authorities": reachable,
             "isolated_authority_count": len(isolated),
             "reachable_authority_count": len(reachable),
+            "reachable_honest_weight_units": reachable_honest,
+            "reachable_byzantine_weight_units": reachable_byzantine,
+            "isolated_honest_weight_units": isolated_honest,
+            "isolated_byzantine_weight_units": isolated_byzantine,
             "phase": phase,
             "isolation_active": isolation_active,
         }
@@ -303,7 +332,8 @@ class BenchmarkAttack:
     def _prepare_isolation_targets(self) -> None:
         snapshot = self.weight_registry.current_snapshot()
         node_by_name = {node.name: node for node in self.all_nodes}
-        explicit = self.isolation_targets
+        planned = list((self.target_plan.get("primary") or {}).get("targets", ()))
+        explicit = self.isolation_targets if self.isolation_targets is not None else planned
         if explicit is not None:
             unknown = sorted(set(explicit) - set(node_by_name))
             if unknown:
@@ -441,15 +471,20 @@ class BenchmarkAttack:
             )
 
         if self.attack_type in {"load", "packetloss-load"}:
-            sources = [
-                node
-                for node in self.client_nodes
-                if node.name in self.target_names
-            ] or list(self.client_nodes)
+            node_by_name = {node.name: node for node in self.all_nodes}
+            source_names = list(
+                (self.target_plan.get("load_sources") or {}).get("targets", ())
+            )
+            destination_names = list(
+                (self.target_plan.get("load_destination_authorities") or {}).get("targets", ())
+            )
+            sources = [node_by_name[name] for name in source_names]
+            destination_authorities = [node_by_name[name] for name in destination_names]
             self._load_injector = SyntheticLoadInjector(
                 runtime=self.runtime,
                 source_nodes=sources,
-                destination_nodes=self.all_nodes,
+                destination_nodes=self.client_nodes,
+                authority_targets=destination_authorities,
                 rate=self.load_rate,
                 seed=self.seed + 1009,
             )

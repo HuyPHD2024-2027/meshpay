@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import itertools
 import json
 import math
@@ -64,7 +65,12 @@ class RunSpec:
     attack_tatk: float
     attack_tpost: float
     attack_target_count: str
+    target_composition: str
+    target_role: str
     attack_load_rate: float
+    load_source_composition: str
+    load_destination_composition: str
+    load_destination_count: str
     isolation_mode: str
     isolation_reachable_power: float
     isolation_loss_probability: float
@@ -73,6 +79,17 @@ class RunSpec:
     run_index: int
     plot: bool
     byzantine_config: str | None
+
+    @property
+    def fingerprint(self) -> str:
+        data = asdict(self)
+        data.pop("run_index", None)
+        path = data.get("byzantine_config")
+        if path:
+            config_path = Path(path)
+            data["byzantine_config"] = json.loads(config_path.read_text(encoding="utf-8"))
+        canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     @property
     def run_id(self) -> str:
@@ -90,7 +107,7 @@ class RunSpec:
             f"rt{routing_label(self.routing)}_"
             f"att{attack_label(self.attack)}_"
             f"loss{fmt(self.attack_loss_probability)}_"
-            f"seed{self.seed}{isolation}"
+            f"seed{self.seed}{isolation}_fp{self.fingerprint[:10]}"
         )
 
 
@@ -265,6 +282,10 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Continue remaining runs after a failure.",
     )
+    parser.add_argument(
+        "--resume", action="store_true",
+        help="Reuse only completed run directories with an identical fingerprint.",
+    )
 
     parser.add_argument("--clients", default="4,6", help="Comma-separated client counts.")
     parser.add_argument(
@@ -336,7 +357,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--attack-tatk", type=float, default=180.0)
     parser.add_argument("--attack-tpost", type=float, default=60.0)
     parser.add_argument("--attack-target-count", default="auto")
+    parser.add_argument(
+        "--target-composition", default="honest",
+        help="Comma-separated target classes: honest,byzantine,mixed.",
+    )
+    parser.add_argument(
+        "--target-role", default="both",
+        help="Comma-separated target roles: user,authority,both.",
+    )
     parser.add_argument("--attack-load-rate", type=float, default=0.0)
+    parser.add_argument("--load-source-composition", default=None)
+    parser.add_argument("--load-destination-composition", default=None)
+    parser.add_argument("--load-destination-count", default="all")
     parser.add_argument("--isolation-mode", default="cut", help="Comma-separated isolation modes.")
     parser.add_argument(
         "--isolation-reachable-power", default="1.0",
@@ -356,7 +388,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--byzantine-config",
         default=None,
-        help="JSON Byzantine actor/profile configuration forwarded to every run.",
+        action="append",
+        help="JSON Byzantine configuration; repeat to add a matrix dimension.",
     )
 
     args = parser.parse_args()
@@ -367,7 +400,12 @@ def parse_args() -> argparse.Namespace:
         "--attack-tatk",
         "--attack-tpost",
         "--attack-target-count",
+        "--target-composition",
+        "--target-role",
         "--attack-load-rate",
+        "--load-source-composition",
+        "--load-destination-composition",
+        "--load-destination-count",
         "--isolation-mode",
         "--isolation-reachable-power",
         "--isolation-loss-probability",
@@ -408,6 +446,29 @@ def parse_args() -> argparse.Namespace:
         )
     except argparse.ArgumentTypeError as exc:
         parser.error(str(exc))
+
+    def parse_choices(raw: str, option: str, allowed: set[str]) -> list[str]:
+        values = [item.strip() for item in raw.split(",") if item.strip()]
+        if not values or any(value not in allowed for value in values):
+            parser.error(f"{option} values must be one of {sorted(allowed)}")
+        return values
+
+    args.target_composition = parse_choices(
+        args.target_composition, "--target-composition", {"honest", "byzantine", "mixed"}
+    )
+    args.target_role = parse_choices(
+        args.target_role, "--target-role", {"user", "authority", "both"}
+    )
+    if args.load_source_composition is not None:
+        args.load_source_composition = parse_choices(
+            args.load_source_composition, "--load-source-composition",
+            {"honest", "byzantine", "mixed"},
+        )
+    if args.load_destination_composition is not None:
+        args.load_destination_composition = parse_choices(
+            args.load_destination_composition, "--load-destination-composition",
+            {"honest", "byzantine", "mixed"},
+        )
 
     # Parse --duration: 'auto' or a positive float.
     if str(args.duration).strip().lower() == "auto":
@@ -451,13 +512,31 @@ def parse_args() -> argparse.Namespace:
         parser.error("--isolation-loss-probability must be between 0.0 and 1.0")
     if args.attack == "authority-isolation" and "range" in args.isolation_mode and not args.no_mobility:
         parser.error("--isolation-mode range requires --no-mobility")
-    if args.attack_target_count != "auto":
+    if args.attack_target_count not in {"auto", "all"}:
         try:
             target_count = int(args.attack_target_count)
         except ValueError:
             parser.error("--attack-target-count must be auto or a non-negative integer")
         if target_count < 0:
             parser.error("--attack-target-count must be auto or a non-negative integer")
+    if args.load_destination_count not in {"auto", "all"}:
+        try:
+            destination_count = int(args.load_destination_count)
+        except ValueError:
+            parser.error("--load-destination-count must be auto, all, or a non-negative integer")
+        if destination_count < 0:
+            parser.error("--load-destination-count must be auto, all, or a non-negative integer")
+
+    for path in args.byzantine_config or []:
+        config_path = Path(path)
+        if not config_path.exists():
+            parser.error(f"Byzantine config does not exist: {config_path}")
+        try:
+            parsed = json.loads(config_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            parser.error(f"invalid Byzantine config JSON: {config_path}: {exc}")
+        if not isinstance(parsed, dict):
+            parser.error(f"Byzantine config root must be an object: {config_path}")
 
     return args
 
@@ -514,6 +593,11 @@ def build_specs(args: argparse.Namespace) -> list[RunSpec]:
         args.seed,
         args.isolation_mode if args.attack == "authority-isolation" else ["cut"],
         args.isolation_reachable_power if args.attack == "authority-isolation" else [1.0],
+        args.target_composition,
+        args.target_role,
+        args.load_source_composition or [None],
+        args.load_destination_composition or [None],
+        args.byzantine_config or [None],
     )
 
     for (
@@ -528,6 +612,11 @@ def build_specs(args: argparse.Namespace) -> list[RunSpec]:
         seed,
         isolation_mode,
         isolation_reachable_power,
+        target_composition,
+        target_role,
+        load_source_composition,
+        load_destination_composition,
+        byzantine_config,
     ) in matrix:
         duration = (
             compute_auto_duration(
@@ -593,13 +682,18 @@ def build_specs(args: argparse.Namespace) -> list[RunSpec]:
                 attack_tatk=args.attack_tatk,
                 attack_tpost=args.attack_tpost,
                 attack_target_count=args.attack_target_count,
+                target_composition=target_composition,
+                target_role=target_role,
                 attack_load_rate=args.attack_load_rate,
+                load_source_composition=(load_source_composition or target_composition),
+                load_destination_composition=(load_destination_composition or target_composition),
+                load_destination_count=args.load_destination_count,
                 isolation_mode=isolation_mode,
                 isolation_reachable_power=isolation_reachable_power,
                 isolation_loss_probability=args.isolation_loss_probability,
                 isolation_targets=args.isolation_targets,
                 keep_debug_logs=args.keep_debug_logs,
-                byzantine_config=args.byzantine_config,
+                byzantine_config=byzantine_config,
                 run_index=run_index,
             )
         )
@@ -667,6 +761,8 @@ def command_for(spec: RunSpec, run_dir: Path, use_sudo: bool) -> list[str]:
     if spec.byzantine_config:
         command.extend(["--byzantine-config", spec.byzantine_config])
 
+    command.extend(["--run-fingerprint", spec.fingerprint])
+
     if spec.attack != "none":
         command.extend(
             [
@@ -682,10 +778,20 @@ def command_for(spec: RunSpec, run_dir: Path, use_sudo: bool) -> list[str]:
                 str(spec.attack_tpost),
                 "--attack-target-count",
                 str(spec.attack_target_count),
+                "--target-composition",
+                spec.target_composition,
+                "--target-role",
+                spec.target_role,
                 "--attack-load-rate",
                 str(spec.attack_load_rate),
             ]
         )
+        if spec.attack in {"load", "packetloss-load"}:
+            command.extend([
+                "--load-source-composition", spec.load_source_composition,
+                "--load-destination-composition", spec.load_destination_composition,
+                "--load-destination-count", str(spec.load_destination_count),
+            ])
         if spec.attack == "authority-isolation":
             command.extend([
                 "--isolation-mode", spec.isolation_mode,
@@ -727,6 +833,7 @@ def summarize_result(
 
     row: dict[str, Any] = {
         "run_id": spec.run_id,
+        "run_fingerprint": spec.fingerprint,
         "run_dir": str(run_dir),
         "command": shell_join(command),
         "exit_code": exit_code,
@@ -751,6 +858,10 @@ def summarize_result(
         "attack.loss_probability": "attack_loss_probability",
         "attack.selected_target_count": "attack_selected_target_count",
         "attack.targets": "attack_targets",
+        "attack.target_composition": "target_composition",
+        "attack.target_role": "target_role",
+        "attack.target_records": "target_records",
+        "attack.realized_target_composition": "realized_target_composition",
         "attack.tpre": "attack_tpre",
         "attack.tatk": "attack_tatk",
         "attack.tpost": "attack_tpost",
@@ -765,6 +876,10 @@ def summarize_result(
         "attack.reachable_authorities": "reachable_authorities",
         "attack.isolated_authority_count": "isolated_authority_count",
         "attack.reachable_authority_count": "reachable_authority_count",
+        "attack.isolated_honest_weight_units": "isolated_honest_weight_units",
+        "attack.isolated_byzantine_weight_units": "isolated_byzantine_weight_units",
+        "attack.reachable_honest_weight_units": "reachable_honest_weight_units",
+        "attack.reachable_byzantine_weight_units": "reachable_byzantine_weight_units",
         "attack.isolation_mode": "isolation_mode",
         "attack.isolation_cleanup.cleanup_success": "isolation_cleanup_success",
         "attack.attack_validation_success": "attack_validation_success",
@@ -791,6 +906,13 @@ def summarize_result(
         "payment_metrics.phase_cohorts.cohorts_by_created_phase.during.time_to_quorum_ms.avg": "cohort_during_avg_time_to_quorum_ms",
         "payment_metrics.phase_cohorts.cohorts_by_created_phase.after.time_to_quorum_ms.avg": "cohort_after_avg_time_to_quorum_ms",
         "payment_metrics.hop_count.avg": "avg_hop_count",
+        "payment_metrics.byzantine_actions.attempted": "byzantine_actions_attempted",
+        "payment_metrics.byzantine_actions.accepted": "byzantine_actions_accepted",
+        "payment_metrics.byzantine_actions.rejected": "byzantine_actions_rejected",
+        "payment_metrics.summary.malicious_tx_bytes": "malicious_tx_bytes",
+        "payment_metrics.summary.malicious_rx_bytes": "malicious_rx_bytes",
+        "byzantine_safety.assumption_holds": "byzantine_weight_assumption_holds",
+        "byzantine_safety.safety_violation_observed": "safety_violation_observed",
     }
 
     for path, name in fields.items():
@@ -857,6 +979,27 @@ def main() -> int:
                     ended_at=None,
                 )
             )
+            continue
+
+        if args.resume and (run_dir / "benchmark.json").exists():
+            config_path = run_dir / "benchmark_config.json"
+            existing_fingerprint = None
+            if config_path.exists():
+                with config_path.open("r", encoding="utf-8") as f:
+                    existing_fingerprint = json.load(f).get("run_fingerprint")
+            if existing_fingerprint != spec.fingerprint:
+                print(
+                    f"[{spec.run_id}] refusing incompatible resume: "
+                    f"expected {spec.fingerprint}, found {existing_fingerprint}",
+                    file=sys.stderr,
+                )
+                return 2
+            print(f"[{spec.run_id}] resume=matched-complete")
+            rows.append(summarize_result(
+                spec=spec, run_dir=run_dir, command=command,
+                exit_code=0, started_at=None, ended_at=None,
+            ))
+            write_summary(output_root, rows)
             continue
 
         output_root.mkdir(parents=True, exist_ok=True)

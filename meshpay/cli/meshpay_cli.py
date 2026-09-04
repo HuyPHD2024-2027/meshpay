@@ -563,6 +563,7 @@ class MeshPayRuntime:
         recipient_account: str,
         amount: int,
         byzantine_phase: str = "always",
+        authority_targets: Optional[list[str]] = None,
     ) -> None:
         """Create a payment between logical accounts.
 
@@ -636,10 +637,23 @@ class MeshPayRuntime:
                     "phase": getattr(attempt, "phase", byzantine_phase),
                     "attempt_reason": getattr(attempt, "reason", "profile_triggered"),
                 }
-            for authority in self.authorities:
+            authority_by_name = {node.name: node for node in self.authorities}
+            selected_names = (
+                list(authority_targets)
+                if authority_targets is not None
+                else list(authority_by_name)
+            )
+            unknown = sorted(set(selected_names) - set(authority_by_name))
+            if unknown:
+                raise ValueError(f"unknown authority targets: {', '.join(unknown)}")
+            payload["_meshpay_route"] = {
+                **dict(payload.get("_meshpay_route", {})),
+                "authority_targets": selected_names,
+            }
+            for authority_name in selected_names:
                 self.enqueue_payload(
                     src_name=src_name,
-                    dst_name=authority.name,
+                    dst_name=authority_name,
                     payload=payload,
                 )
 
@@ -795,6 +809,14 @@ class MeshPayRuntime:
                 "recipient": recipient,
                 "amount": amount,
                 "injection_mode": "unix_control_socket",
+                "is_byzantine_payload": isinstance(
+                    payload.get("_meshpay_byzantine_action"), dict
+                ),
+                "byzantine_actor": (
+                    payload.get("_meshpay_byzantine_action", {}).get("actor")
+                    if isinstance(payload.get("_meshpay_byzantine_action"), dict)
+                    else None
+                ),
             }
         )
 
@@ -863,6 +885,14 @@ class MeshPayRuntime:
                     "recipient": data.get("recipient") or data.get("r"),
                     "amount": data.get("amount") or data.get("a"),
                     "injection_mode": "unix_control_socket",
+                    "is_byzantine_payload": isinstance(
+                        payload.get("_meshpay_byzantine_action"), dict
+                    ),
+                    "byzantine_actor": (
+                        payload.get("_meshpay_byzantine_action", {}).get("actor")
+                        if isinstance(payload.get("_meshpay_byzantine_action"), dict)
+                        else None
+                    ),
                 }
             )
 
@@ -1135,6 +1165,14 @@ class MeshPayRuntime:
             "sender": sender,
             "recipient": recipient,
             "amount": amount,
+            "is_byzantine_payload": isinstance(
+                payload.get("_meshpay_byzantine_action"), dict
+            ),
+            "byzantine_actor": (
+                payload.get("_meshpay_byzantine_action", {}).get("actor")
+                if isinstance(payload.get("_meshpay_byzantine_action"), dict)
+                else None
+            ),
         }
         if hops is not None:
             delivery_event["hops"] = hops

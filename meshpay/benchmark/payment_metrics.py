@@ -639,6 +639,10 @@ def collect_payment_metrics(
         int(e.get("payload_size_bytes", 0))
         for e in rx_events
     )
+    malicious_tx_events = [e for e in tx_events if e.get("is_byzantine_payload") is True]
+    malicious_rx_events = [e for e in rx_events if e.get("is_byzantine_payload") is True]
+    malicious_tx_bytes = sum(int(e.get("payload_size_bytes", 0)) for e in malicious_tx_events)
+    malicious_rx_bytes = sum(int(e.get("payload_size_bytes", 0)) for e in malicious_rx_events)
 
     # ---------------------------------------------------------------------------
     # Hop count metrics (available when DTN router reports hops on delivery)
@@ -761,6 +765,13 @@ def collect_payment_metrics(
             tx_bytes + rx_bytes,
             duration_s,
         ),
+        "malicious_tx_payloads": len(malicious_tx_events),
+        "malicious_rx_payloads": len(malicious_rx_events),
+        "malicious_tx_bytes": malicious_tx_bytes,
+        "malicious_rx_bytes": malicious_rx_bytes,
+        "malicious_tx_plus_rx_bytes": malicious_tx_bytes + malicious_rx_bytes,
+        "malicious_tx_bytes_per_second": safe_div(malicious_tx_bytes, duration_s),
+        "malicious_rx_bytes_per_second": safe_div(malicious_rx_bytes, duration_s),
     }
 
     payload_type_counts: Dict[str, Dict[str, int]] = {
@@ -847,6 +858,16 @@ def collect_payment_metrics(
         ),
         "payload_type_counts": payload_type_counts,
         "byzantine_actions": byzantine_actions,
+        "malicious_payload_goodput": {
+            "tx_payloads": len(malicious_tx_events),
+            "rx_payloads": len(malicious_rx_events),
+            "tx_bytes": malicious_tx_bytes,
+            "rx_bytes": malicious_rx_bytes,
+            "note": (
+                "Counts logical payloads explicitly tagged as Byzantine actions; "
+                "kept separate from physical interface counters."
+            ),
+        },
         "phase_cohorts": phase_cohorts,
         "post_attack_funnel": post_attack_funnel,
         "time_bins_10s": time_bins,
