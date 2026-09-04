@@ -72,6 +72,7 @@ class RunSpec:
     keep_debug_logs: bool
     run_index: int
     plot: bool
+    byzantine_config: str | None
 
     @property
     def run_id(self) -> str:
@@ -352,6 +353,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Keep daemon and store debug logs instead of minimizing them.",
     )
+    parser.add_argument(
+        "--byzantine-config",
+        default=None,
+        help="JSON Byzantine actor/profile configuration forwarded to every run.",
+    )
 
     args = parser.parse_args()
 
@@ -593,6 +599,7 @@ def build_specs(args: argparse.Namespace) -> list[RunSpec]:
                 isolation_loss_probability=args.isolation_loss_probability,
                 isolation_targets=args.isolation_targets,
                 keep_debug_logs=args.keep_debug_logs,
+                byzantine_config=args.byzantine_config,
                 run_index=run_index,
             )
         )
@@ -656,6 +663,9 @@ def command_for(spec: RunSpec, run_dir: Path, use_sudo: bool) -> list[str]:
 
     if spec.keep_debug_logs:
         command.append("--keep-debug-logs")
+
+    if spec.byzantine_config:
+        command.extend(["--byzantine-config", spec.byzantine_config])
 
     if spec.attack != "none":
         command.extend(

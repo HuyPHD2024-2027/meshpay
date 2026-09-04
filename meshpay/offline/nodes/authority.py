@@ -79,6 +79,22 @@ class Authority(Station):
         for account_address, balance in (initial_balances or {}).items():
             self.register_account(account_address, balance)
 
+    def _allow_transfer_response(self, order: TransferOrder) -> bool:
+        """Extension hook after honest validation and before signing."""
+        return True
+
+    def _after_signed_transfer(
+        self,
+        order: TransferOrder,
+        signed: SignedTransferOrder,
+    ) -> Optional[SignedTransferOrder]:
+        """Extension hook for explicit authority subclasses.
+
+        Honest authorities return the verified vote unchanged. Byzantine vote
+        mutation/withholding belongs in ``meshpay.offline.byzantine_nodes``.
+        """
+        return signed
+
     def register_account(self, account_address: str, balance: int = 0) -> None:
         """Register or reset an account in the authority's off-chain state."""
         with self._lock:
@@ -98,6 +114,8 @@ class Authority(Station):
         """Validate and sign a TransferOrder."""
         with self._lock:
             if not self._validate_transfer(order):
+                return None
+            if not self._allow_transfer_response(order):
                 return None
 
             sender_account = self.state.accounts[order.sender]
@@ -142,7 +160,7 @@ class Authority(Station):
             sender_account.pending_confirmation = signed
             sender_account.last_update = time.time()
 
-            return signed
+            return self._after_signed_transfer(order, signed)
 
     def handle_confirmation(self, confirmation: ConfirmationOrder) -> bool:
         """Apply a confirmed transfer to authority account state."""

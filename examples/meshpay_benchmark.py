@@ -40,7 +40,13 @@ from meshpay.benchmark.report import write_reports
 from meshpay.cli.meshpay_cli import MeshPayRuntime
 from meshpay.offline.nodes.authority import Authority
 from meshpay.offline.nodes.client import Client
+from meshpay.offline.byzantine_nodes import (
+    ByzantineAuthority,
+    ByzantineClient,
+    load_byzantine_plan,
+)
 from meshpay.offline.virtual_accounts import make_account_id
+from meshpay.offline.weighted_quorum import WeightRegistry
 from dtn import config as dtn_config
 
 DEFAULT_LOG_DIR = ROOT_DIR / "logs" / "benchmarks" / "meshpay_offline"
@@ -98,10 +104,14 @@ class MeshPayBenchmarkConfig:
     keep_debug_logs: bool
     weight_epoch_size: int
     max_voting_power_share: float
+    byzantine_config: Path | None
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
         data["log_dir"] = str(self.log_dir)
+        data["byzantine_config"] = (
+            str(self.byzantine_config) if self.byzantine_config is not None else None
+        )
         return data
 
     def validate(self) -> None:
@@ -149,6 +159,9 @@ class MeshPayBenchmarkConfig:
 
         if not 0.0 < self.max_voting_power_share <= 1.0:
             raise ValueError("--max-voting-power-share must be in (0, 1]")
+
+        # Parse now so malformed Byzantine configuration fails before Mininet.
+        load_byzantine_plan(self.byzantine_config)
 
         if self.node_range <= 0:
             raise ValueError("--node-range must be greater than 0")
@@ -434,6 +447,14 @@ def parse_args() -> argparse.Namespace:
         default=0.30,
         help="Maximum normalized authority voting share.",
     )
+    parser.add_argument(
+        "--byzantine-config",
+        default=None,
+        help=(
+            "Optional JSON file defining Byzantine user/authority selection and profiles. "
+            "Omit for an all-honest run."
+        ),
+    )
 
     return parser.parse_args()
 
@@ -508,6 +529,7 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         keep_debug_logs=args.keep_debug_logs,
         weight_epoch_size=args.weight_epoch_size,
         max_voting_power_share=args.max_voting_power_share,
+        byzantine_config=(Path(args.byzantine_config) if args.byzantine_config else None),
     )
 
     config.validate()
@@ -534,11 +556,51 @@ def router_file_for(routing: str) -> Path:
     return router_file
 
 
-def write_metadata(config: MeshPayBenchmarkConfig) -> None:
+def resolve_byzantine_metadata(config: MeshPayBenchmarkConfig) -> dict[str, Any]:
+    client_names = [f"sta{i}" for i in range(1, config.clients + 1)]
+    authority_names = [f"auth{i}" for i in range(1, config.authorities + 1)]
+    registry = WeightRegistry(
+        config.log_dir / "weighted_quorum_state.json",
+        authority_names,
+        epoch_size=config.weight_epoch_size,
+        max_power_share=config.max_voting_power_share,
+    )
+    snapshot = registry.initialize()
+    resolved = load_byzantine_plan(config.byzantine_config).resolve(
+        client_names,
+        authority_names,
+        snapshot.weights,
+        config.seed,
+    )
+    resolved["source_config"] = (
+        str(config.byzantine_config) if config.byzantine_config is not None else None
+    )
+    resolved["authorities"]["epoch"] = snapshot.epoch
+    resolved["authorities"]["committee_digest"] = snapshot.committee_digest
+    return resolved
+
+
+def config_with_byzantine_metadata(
+    config: MeshPayBenchmarkConfig,
+    byzantine_metadata: dict[str, Any],
+) -> dict[str, Any]:
+    data = config.to_dict()
+    data["byzantine"] = byzantine_metadata
+    return data
+
+
+def write_metadata(
+    config: MeshPayBenchmarkConfig,
+    byzantine_metadata: dict[str, Any],
+) -> None:
     metadata_path = config.log_dir / "benchmark_config.json"
 
     with metadata_path.open("w", encoding="utf-8") as f:
-        json.dump(config.to_dict(), f, indent=2, sort_keys=True)
+        json.dump(config_with_byzantine_metadata(config, byzantine_metadata), f, indent=2, sort_keys=True)
+        f.write("\n")
+
+    with (config.log_dir / "byzantine_metadata.json").open("w", encoding="utf-8") as f:
+        json.dump(byzantine_metadata, f, indent=2, sort_keys=True)
         f.write("\n")
 
 
@@ -589,7 +651,11 @@ def build_initial_balances(
 
     return balances
     
-def create_meshpay_nodes(net: Mininet_wifi, config: MeshPayBenchmarkConfig):
+def create_meshpay_nodes(
+    net: Mininet_wifi,
+    config: MeshPayBenchmarkConfig,
+    byzantine_metadata: dict[str, Any],
+):
     clients = []
     authorities = []
 
@@ -610,20 +676,29 @@ def create_meshpay_nodes(net: Mininet_wifi, config: MeshPayBenchmarkConfig):
     )
 
     index = 1
+    byzantine_clients = set(byzantine_metadata["users"]["byzantine"])
+    byzantine_authorities = set(byzantine_metadata["authorities"]["byzantine"])
 
     for client_name in client_names:
         ip = f"10.0.0.{index}/24"
         params = station_params(index, ip, config)
 
+        client_class = ByzantineClient if client_name in byzantine_clients else Client
+        client_options = {}
+        if client_name in byzantine_clients:
+            client_options["byzantine_profile"] = byzantine_metadata["users"]["profile"]
+            client_options["byzantine_seed"] = byzantine_metadata["users"]["actors"][client_name]["seed"]
+
         client = net.addStation(
             client_name,
-            cls=Client,
+            cls=client_class,
             committee=authority_names,
             initial_balance=config.initial_balance,
             accounts_per_station=config.accounts_per_station,
             weight_state_path=config.log_dir / "weighted_quorum_state.json",
             weight_epoch_size=config.weight_epoch_size,
             max_voting_power_share=config.max_voting_power_share,
+            **client_options,
             **params,
         )
 
@@ -634,15 +709,22 @@ def create_meshpay_nodes(net: Mininet_wifi, config: MeshPayBenchmarkConfig):
         ip = f"10.0.0.{index}/24"
         params = station_params(index, ip, config)
 
+        authority_class = ByzantineAuthority if authority_name in byzantine_authorities else Authority
+        authority_options = {}
+        if authority_name in byzantine_authorities:
+            authority_options["byzantine_profile"] = byzantine_metadata["authorities"]["profile"]
+            authority_options["byzantine_seed"] = byzantine_metadata["authorities"]["actors"][authority_name]["seed"]
+
         authority = net.addStation(
             authority_name,
-            cls=Authority,
+            cls=authority_class,
             committee=authority_names,
             initial_balances=initial_balances,
             port=8000 + index,
             weight_state_path=config.log_dir / "weighted_quorum_state.json",
             weight_epoch_size=config.weight_epoch_size,
             max_voting_power_share=config.max_voting_power_share,
+            **authority_options,
             **params,
         )
 
@@ -1128,12 +1210,13 @@ def _restore_env(previous: dict[str, str | None]) -> None:
 def topology(config: MeshPayBenchmarkConfig) -> None:
     router_file = router_file_for(config.routing)
     prepare_log_dir(config)
-    write_metadata(config)
+    byzantine_metadata = resolve_byzantine_metadata(config)
+    write_metadata(config, byzantine_metadata)
 
     net = Mininet_wifi(link=wmediumd, wmediumd_mode=interference)
 
     info("*** Creating MeshPay benchmark clients and authorities\n")
-    clients, authorities = create_meshpay_nodes(net, config)
+    clients, authorities = create_meshpay_nodes(net, config, byzantine_metadata)
     nodes = clients + authorities
 
     info("*** Configuring propagation model\n")
@@ -1273,7 +1356,7 @@ def topology(config: MeshPayBenchmarkConfig) -> None:
         report = {
             "payment_metrics": payment_metrics,
             "network_metrics": network_metrics,
-            "config": config.to_dict(),
+            "config": config_with_byzantine_metadata(config, byzantine_metadata),
             "timing": {
                 "started_at": started_at,
                 "traffic_started_at": started_at,

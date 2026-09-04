@@ -1,0 +1,23 @@
+{
+  "seed": null,
+  "users": {
+    "selection": {
+      "count": 1
+    },
+    "profile": {
+      "activation": "during_attack",
+      "behavior": "double_spend",
+      "probability": 1.0
+    }
+  },
+  "authorities": {
+    "selection": {
+      "fraction": 0.25
+    },
+    "profile": {
+      "activation": "during_attack",
+      "behavior": "silent",
+      "probability": 1.0
+    }
+  }
+}

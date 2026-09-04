@@ -91,6 +91,22 @@ class Client(Station):
 
         self.confirmation_orders: Dict[str, ConfirmationOrder] = {}
 
+    def _after_transfer_created(self, order: TransferOrder) -> TransferOrder:
+        """Extension hook for explicit client subclasses.
+
+        The honest implementation is an identity function. Byzantine behavior
+        belongs in ``meshpay.offline.byzantine_nodes``, not in this class.
+        """
+        return order
+
+    def _allow_confirmation_creation(
+        self,
+        order: TransferOrder,
+        signed_transfers: List[SignedTransferOrder],
+    ) -> bool:
+        """Extension hook evaluated only after a valid quorum is collected."""
+        return True
+
     def pay(
         self,
         recipient: str,
@@ -140,7 +156,7 @@ class Client(Station):
             self.pending_transfers[order_id] = order
             self.signed_transfer_orders[order_id] = {}
 
-            return order
+            return self._after_transfer_created(order)
 
     def handle_signed_transfer(
         self,
@@ -176,6 +192,11 @@ class Client(Station):
 
             votes = [item.authority_vote for item in signatures_for_order.values()]
             if not has_weighted_quorum(pending, votes, snapshot):
+                return None
+            if not self._allow_confirmation_creation(
+                pending,
+                list(signatures_for_order.values()),
+            ):
                 return None
 
             confirmation = ConfirmationOrder(
