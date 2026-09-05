@@ -1,0 +1,29 @@
+{
+  "seed": 21,
+  "users": {
+    "selection": {
+      "count": 1
+    },
+    "profile": {
+      "activation": "always",
+      "behavior": "double_spend",
+      "probability": 1.0,
+      "parameters": {
+        "conflict_recipient": "sta6"
+      }
+    }
+  },
+  "authorities": {
+    "selection": {
+      "count": 2
+    },
+    "profile": {
+      "activation": "always",
+      "behavior": "equivocate",
+      "probability": 1.0,
+      "parameters": {
+        "collusion_group": "above-bound-smoke"
+      }
+    }
+  }
+}

@@ -179,21 +179,21 @@ Prove transport, protocol events, Byzantine behavior, and attack cleanup before 
 
 ### Steps
 
-1. Run focused unit/integration tests without root.
-2. Run a matched no-attack honest preflight.
-3. Require authority delivery, authority signing, signed-return delivery, `payments_confirmed > 0`, and attack-free metadata.
-4. Run one Byzantine-user replay/equivocation smoke case.
-5. Run one below-bound Byzantine-authority omission case.
-6. Run one above-bound scripted equivocation case for the safety oracle.
-7. Run one attack-target-composition smoke case and verify installation, counters, cleanup, and post-attack connectivity.
-8. Calibrate offered rate/settle time so the honest baseline is not already overloaded.
+1. [x] Run focused unit/integration tests without root.
+2. [x] Run a matched no-attack honest preflight.
+3. [x] Require authority delivery, authority signing, signed-return delivery, `payments_confirmed > 0`, and attack-free metadata.
+4. [x] Run one Byzantine-user replay/equivocation smoke case.
+5. [x] Run one below-bound Byzantine-authority omission case.
+6. [x] Run one above-bound scripted equivocation case for the safety oracle.
+7. [x] Run one attack-target-composition smoke case and verify installation, counters, cleanup, and post-attack connectivity.
+8. [x] Calibrate offered rate/settle time so the honest baseline is not already overloaded.
 
 ### Pass criteria
 
-- Every selected behavior appears in logs and has the expected accepted/rejected outcome.
-- No attack result is interpreted when the matched honest baseline has zero confirmation.
-- Payment confirmation and recipient acceptance remain separate.
-- Clean process exit is not sufficient; all raw artifacts must be inspected.
+- [x] Every selected behavior appears in logs and has the expected accepted/rejected outcome.
+- [x] No attack result is interpreted when the matched honest baseline has zero confirmation.
+- [x] Payment confirmation and recipient acceptance remain separate.
+- [x] Clean process exit is not sufficient; all raw artifacts were inspected.
 
 ### Result
 
