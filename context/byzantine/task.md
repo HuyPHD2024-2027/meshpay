@@ -205,6 +205,12 @@ Write `context/byzantine/result/06-preflight-and-smoke.md` with exact commands, 
 
 Answer the research questions with configuration-matched, replicated evidence.
 
+### Preparation
+
+- [x] Generate deterministic user-scaling, authority-threshold, and attack-interaction configurations.
+- [x] Add seed-level coverage validation, invalid-run reporting, and 95% confidence-interval analysis.
+- [x] Validate the planned manifest count: 375 runs across five seeds and three classical routers.
+
 ### Execution
 
 - Use five independent seeds for each final condition.
