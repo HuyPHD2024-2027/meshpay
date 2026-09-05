@@ -141,21 +141,21 @@ Cross internal Byzantine behavior with packet loss, authority isolation, and tar
 
 ### Changes
 
-- Extend attack selection with `target-composition={honest,byzantine,mixed}` and optional target role `{user,authority,both}`.
-- Record target actor class and role per target.
-- For mixed targeting, define and record the requested/realized composition.
-- For targeted load, separately configure load sources and destination authorities.
-- For authority isolation, report isolated/reachable honest and Byzantine voting weight.
-- Extend run fingerprints with Byzantine assignments, behaviors, activation phases, and target composition.
-- Extend reports with rejection counters, safety-oracle outcomes, actor-class traffic, and the complete payment funnel.
-- Update matrix resume/config-match checks so incompatible runs cannot be reused.
+- [x] Extend attack selection with `target-composition={honest,byzantine,mixed}` and optional target role `{user,authority,both}`.
+- [x] Record target actor class and role per target.
+- [x] For mixed targeting, define and record the requested/realized composition.
+- [x] For targeted load, separately configure load sources and destination authorities.
+- [x] For authority isolation, report isolated/reachable honest and Byzantine voting weight.
+- [x] Extend run fingerprints with Byzantine assignments, behaviors, activation phases, and target composition.
+- [x] Extend reports with rejection counters, safety-oracle outcomes, actor-class traffic, and the complete payment funnel.
+- [x] Update matrix resume/config-match checks so incompatible runs cannot be reused.
 
 ### Tests
 
-- Target sets match the requested class and are deterministic.
-- Impossible Byzantine-only/honest-only selection fails before Mininet starts.
-- Fingerprints change for any Byzantine or target-composition change.
-- Metrics keep attempts, confirmations, acceptance, network bytes, and malicious bytes separate.
+- [x] Target sets match the requested class and are deterministic.
+- [x] Impossible Byzantine-only/honest-only selection fails before Mininet starts.
+- [x] Fingerprints change for any Byzantine or target-composition change.
+- [x] Metrics keep attempts, confirmations, acceptance, network bytes, and malicious bytes separate.
 
 ### Primary matrix design
 

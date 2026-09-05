@@ -42,13 +42,14 @@ Claims in slides or papers must be traced to `benchmark_config.json`, `benchmark
 - Phase-aware Byzantine attempt/outcome events and honest-authority transfer rejection reasons.
 - Byzantine authority profiles for silence, selective withholding, delay, equivocation, invalid signing, stale epochs, and corrupt vote fields.
 - A non-terminating safety oracle that separates the $F_e < W_e/3$ assumption from observed conflicting valid confirmations.
+- Deterministic actor-aware attack targeting for honest-only, Byzantine-only, and mixed compositions, including separate targeted-load sources and destination authorities.
+- Fingerprinted matrix specifications with strict resume matching and actor-class-aware traffic/malicious-payload metrics.
 
 ### Not yet implemented
 
 - Multiple simultaneous profiles/collusion groups within one actor role.
-- Actor-class-aware attack targeting: honest-only, Byzantine-only, and mixed targets.
 - Rejection-reason telemetry for malformed confirmation fields beyond the implemented Byzantine authority-vote cases.
-- A complete Byzantine experiment matrix and measured figures.
+- A complete measured Byzantine experiment matrix and figures (the staged matrix design is implemented; Task 06/07 provide validated runs).
 - Production cryptography, production settlement, durable crash recovery, or a physical Android/Raspberry-Pi testbed.
 
 Existing `Authority` and `Client` objects implement honest protocol behavior. Network isolation is a communication fault; it does not by itself make an authority Byzantine. Existing figures labelled “Byzantine authority” must be relabelled as isolation/fault figures unless the underlying run actually enabled Byzantine behavior.

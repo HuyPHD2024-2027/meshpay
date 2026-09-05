@@ -31,6 +31,13 @@ def collect_network_metrics(
             "network_tx_errors_total": 0,
             "duration_s": 0.0,
         },
+        "node_totals": {},
+        "traffic_by_actor_class": {},
+        "traffic_by_role": {},
+        "classification_note": (
+            "Interface counters are attributed to the node actor class/role; "
+            "they are network traffic, not malicious-payload goodput."
+        ),
     }
 
     if not raw_file.exists():
