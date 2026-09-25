@@ -37,6 +37,20 @@ def test_impossible_byzantine_only_selection_fails():
         )
 
 
+def test_mixed_targeting_reallocates_imbalanced_pools():
+    metadata = {
+        "users": {"byzantine": []},
+        "authorities": {"byzantine": ["auth1", "auth2"]},
+    }
+    authorities = [f"auth{i}" for i in range(1, 9)]
+    catalog = actor_catalog([], authorities, metadata)
+    res = select_actor_targets(
+        catalog, composition="mixed", role="authority", target_count="all", seed=21
+    )
+    assert res["realized_composition"] == {"honest": 6, "byzantine": 2}
+    assert res["selected_target_count"] == 8
+
+
 def test_matrix_fingerprint_changes_with_target_composition(tmp_path, monkeypatch):
     config = tmp_path / "actors.json"
     config.write_text(json.dumps({"users": {"selection": {"names": ["sta2"]}}}))

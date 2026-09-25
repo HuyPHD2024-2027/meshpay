@@ -461,8 +461,27 @@ class BenchmarkAttack:
             self._connectivity_probes["during"] = probe_connectivity(reachable_nodes, self.targets)
 
         if self.attack_type in {"packetloss", "packetloss-load"}:
-            self._packet_loss_installation = apply_packet_loss(self.targets, self.loss_probability)
-            self._packet_loss_active = True
+            if self.loss_probability > 0.0:
+                self._packet_loss_installation = apply_packet_loss(
+                    self.targets, self.loss_probability
+                )
+                self._packet_loss_active = True
+            else:
+                self._packet_loss_installation = {
+                    "attempted_rules": 0,
+                    "installed_rules": 0,
+                    "install_success": True,
+                    "probability": self.loss_probability,
+                    "target_count": len(self.targets),
+                    "noop": True,
+                }
+                self.runtime.record_event(
+                    {
+                        "event": "attack_noop",
+                        "reason": "packetloss_probability_zero",
+                        **self.metadata(),
+                    }
+                )
             self.runtime.record_event(
                 {
                     "event": "packet_loss_rules_installed",

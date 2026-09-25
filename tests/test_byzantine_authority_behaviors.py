@@ -83,6 +83,24 @@ def test_silent_and_selective_withhold_emit_no_vote(tmp_path):
     assert selective.byzantine_events[-1]["reason"] == "selective_withhold_applied"
 
 
+def test_selective_withhold_can_target_a_physical_sender_cohort(tmp_path):
+    targeted = _client(tmp_path, name="sta1").pay("sta2/u00001", 1)
+    other = _client(tmp_path, name="sta3").pay("sta2/u00002", 1)
+    selective = _authority(
+        tmp_path,
+        ByzantineAuthority,
+        name="auth2",
+        profile={
+            "behavior": "selective_withhold",
+            "parameters": {"sender_hosts": ["sta1"]},
+        },
+    )
+
+    assert selective.handle_transfer(targeted) is None
+    assert selective.byzantine_events[-1]["reason"] == "selective_withhold_applied"
+    assert selective.handle_transfer(other) is not None
+
+
 def test_delay_is_applied_only_when_profile_is_active(tmp_path, monkeypatch):
     delays = []
     monkeypatch.setattr(

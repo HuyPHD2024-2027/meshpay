@@ -97,6 +97,8 @@ def select_actor_targets(
         count = parse_count(target_count, len(pools[composition]))
         requested[composition] = count
     else:
+        if not pools["honest"] or not pools["byzantine"]:
+            raise ValueError(f"mixed targeting requires both honest and byzantine {role} actors to be present")
         count = parse_count(target_count, len(eligible))
         if count == 1:
             raise ValueError("mixed targeting requires at least two targets")
@@ -105,6 +107,15 @@ def select_actor_targets(
         if count % 2:
             extra = ("honest", "byzantine")[rng.randrange(2)]
             requested[extra] += 1
+
+        if requested["honest"] > len(pools["honest"]):
+            deficit = requested["honest"] - len(pools["honest"])
+            requested["honest"] = len(pools["honest"])
+            requested["byzantine"] = min(len(pools["byzantine"]), requested["byzantine"] + deficit)
+        elif requested["byzantine"] > len(pools["byzantine"]):
+            deficit = requested["byzantine"] - len(pools["byzantine"])
+            requested["byzantine"] = len(pools["byzantine"])
+            requested["honest"] = min(len(pools["honest"]), requested["honest"] + deficit)
 
     for actor_class, required in requested.items():
         available = len(pools[actor_class])

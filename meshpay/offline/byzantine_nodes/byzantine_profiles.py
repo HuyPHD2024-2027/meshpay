@@ -227,18 +227,22 @@ class ByzantinePlan:
         default_factory=lambda: ActorProfile(ActorRole.AUTHORITY, AuthorityBehavior.HONEST.value)
     )
     seed: int | None = None
+    authority_stakes: Mapping[str, int] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any] | None) -> "ByzantinePlan":
         data = dict(data or {})
         users = dict(data.get("users", {}))
         authorities = dict(data.get("authorities", {}))
+        raw_stakes = dict(authorities.get("stakes", data.get("stakes", {})))
+        authority_stakes = {str(k): int(v) for k, v in raw_stakes.items()}
         return cls(
             user_selection=SelectionSpec.from_dict(users.get("selection")),
             authority_selection=SelectionSpec.from_dict(authorities.get("selection")),
             user_profile=ActorProfile.from_dict(ActorRole.USER, users.get("profile")),
             authority_profile=ActorProfile.from_dict(ActorRole.AUTHORITY, authorities.get("profile")),
             seed=int(data["seed"]) if data.get("seed") is not None else None,
+            authority_stakes=authority_stakes,
         )
 
     def resolve(

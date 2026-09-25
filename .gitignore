@@ -25,3 +25,13 @@ figures/*/*.json
 figures/*/*.csv
 results/*/*.json
 results/*/*.csv
+
+# Byzantine publication generated and experiment-specific trees.
+/context/byzantine/result/
+/configs/byzantine_publication/
+/configs/byzantine_publication_matrix/
+/configs/byzantine_scenarios/
+
+# Generated data placed beside Byzantine publication figures.
+/figures/byzantine_publication*/**/*.csv
+/figures/byzantine_publication*/**/*.json

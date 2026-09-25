@@ -239,6 +239,7 @@ class ByzantineClient(Client):
                         ttl=base.ttl,
                     )
                     conflict.signature = sign_payload(base.sender, conflict.signing_dict())
+                    self.pending_transfers[str(conflict.order_id)] = conflict
                     attempts.append(ByzantineTransferAttempt(
                         conflict, behavior, phase, False, True,
                         "same_sender_sequence_conflicting_recipient",

@@ -109,6 +109,7 @@ class MeshPayBenchmarkConfig:
     load_source_composition: str
     load_destination_composition: str
     load_destination_count: str
+    load_destination_targets: tuple[str, ...] | None
     isolation_mode: str
     isolation_reachable_power: float
     isolation_loss_probability: float
@@ -473,6 +474,11 @@ def parse_args() -> argparse.Namespace:
         help="Number of destination authorities for targeted load.",
     )
     parser.add_argument(
+        "--load-destination-targets",
+        default=None,
+        help="Optional comma-separated authority node names to target with synthetic load.",
+    )
+    parser.add_argument(
         "--isolation-mode", choices=["cut", "loss", "range"], default="cut",
         help="Authority-isolation network mechanism.",
     )
@@ -578,6 +584,10 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         load_source_composition=(args.load_source_composition or args.target_composition),
         load_destination_composition=(args.load_destination_composition or args.target_composition),
         load_destination_count=args.load_destination_count,
+        load_destination_targets=(
+            tuple(name.strip() for name in args.load_destination_targets.split(",") if name.strip())
+            if args.load_destination_targets is not None else None
+        ),
         isolation_mode=args.isolation_mode,
         isolation_reachable_power=args.isolation_reachable_power,
         isolation_loss_probability=args.isolation_loss_probability,
@@ -619,14 +629,26 @@ def router_file_for(routing: str) -> Path:
 def resolve_byzantine_metadata(config: MeshPayBenchmarkConfig) -> dict[str, Any]:
     client_names = [f"sta{i}" for i in range(1, config.clients + 1)]
     authority_names = [f"auth{i}" for i in range(1, config.authorities + 1)]
+    plan = load_byzantine_plan(config.byzantine_config)
+    stakes = plan.authority_stakes or None
+    max_share = config.max_voting_power_share
+    if stakes:
+        total_s = sum(stakes.values())
+        if total_s > 0:
+            highest_s = max(stakes.values()) / total_s
+            if highest_s > max_share:
+                max_share = highest_s
+                object.__setattr__(config, "max_voting_power_share", max_share)
+
     registry = WeightRegistry(
-        config.log_dir / "weighted_quorum_state.json",
+        Path(config.log_dir) / "weighted_quorum_state.json",
         authority_names,
         epoch_size=config.weight_epoch_size,
-        max_power_share=config.max_voting_power_share,
+        max_power_share=max_share,
+        stakes=stakes,
     )
     snapshot = registry.initialize()
-    resolved = load_byzantine_plan(config.byzantine_config).resolve(
+    resolved = plan.resolve(
         client_names,
         authority_names,
         snapshot.weights,
@@ -637,6 +659,8 @@ def resolve_byzantine_metadata(config: MeshPayBenchmarkConfig) -> dict[str, Any]
     )
     resolved["authorities"]["epoch"] = snapshot.epoch
     resolved["authorities"]["committee_digest"] = snapshot.committee_digest
+    if stakes:
+        resolved["authorities"]["stakes"] = dict(stakes)
     return resolved
 
 
@@ -715,14 +739,26 @@ def resolve_attack_target_plan(
             seed=config.seed,
             label=f"{config.attack}:load-sources",
         )
-        result["load_destination_authorities"] = select_actor_targets(
-            catalog,
-            composition=config.load_destination_composition,
-            role="authority",
-            target_count=config.load_destination_count,
-            seed=config.seed,
-            label=f"{config.attack}:load-destinations",
-        )
+        if config.load_destination_targets:
+            targets = list(config.load_destination_targets)
+            target_records = [row for row in catalog if row.get("name") in targets]
+            result["load_destination_authorities"] = {
+                "label": f"{config.attack}:load-destinations",
+                "target_composition": "explicit",
+                "target_role": "authority",
+                "targets": targets,
+                "target_records": target_records,
+                "count": len(targets),
+            }
+        else:
+            result["load_destination_authorities"] = select_actor_targets(
+                catalog,
+                composition=config.load_destination_composition,
+                role="authority",
+                target_count=config.load_destination_count,
+                seed=config.seed,
+                label=f"{config.attack}:load-destinations",
+            )
     return result
 
 
@@ -1415,15 +1451,7 @@ def topology(config: MeshPayBenchmarkConfig) -> None:
 
     attack_controller = None
 
-    # Treat packetloss with probability 0 as an explicit no-op baseline.
-    # Starting the attack controller for loss=0 only adds node.cmd()/iptables
-    # activity and can collide with payment injection threads.
-    attack_is_noop = (
-        config.attack == "packetloss"
-        and float(config.attack_loss_probability) <= 0.0
-    )
-
-    if config.attack != "none" and not attack_is_noop:
+    if config.attack != "none":
         attack_load_rate = (
             config.attack_load_rate
             if config.attack_load_rate > 0
@@ -1450,15 +1478,6 @@ def topology(config: MeshPayBenchmarkConfig) -> None:
             isolation_targets=config.isolation_targets,
             weight_registry=clients[0].weight_registry,
             mobility_disabled=config.no_mobility,
-        )
-    elif attack_is_noop:
-        runtime.record_event(
-            {
-                "event": "attack_noop",
-                "attack": config.attack,
-                "reason": "packetloss_probability_zero",
-                "loss_probability": config.attack_loss_probability,
-            }
         )
 
     started_at = time.time()

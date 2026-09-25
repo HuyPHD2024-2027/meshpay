@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Mapping
 import fcntl
 import json
 import math
@@ -46,16 +47,32 @@ class WeightRegistry:
         committee: Iterable[str],
         epoch_size: int = 100,
         max_power_share: float = 0.30,
+        stakes: Mapping[str, int] | None = None,
+        baseline_factor: float = 0.5,
     ) -> None:
         self.path = Path(path)
         self.lock_path = self.path.with_suffix(self.path.suffix + ".lock")
         self.committee = tuple(sorted(set(committee)))
         self.epoch_size = int(epoch_size)
-        self.max_power_share = float(max_power_share)
+        self.baseline_factor = float(baseline_factor)
         if not self.committee:
             raise ValueError("weighted quorum requires a non-empty committee")
         if self.epoch_size < 1:
             raise ValueError("weight epoch size must be at least 1")
+        if not 0.0 <= self.baseline_factor <= 1.0:
+            raise ValueError("baseline factor must be in [0, 1]")
+
+        self.stakes = (
+            {name: max(1, int(stakes.get(name, 1000))) for name in self.committee}
+            if stakes is not None
+            else {name: 1000 for name in self.committee}
+        )
+        total_stake = sum(self.stakes.values())
+        max_stake_share = (
+            max(self.stakes.values()) / total_stake if total_stake > 0 else 0.0
+        )
+        # Ensure max_power_share is at least as large as the highest configured stake share
+        self.max_power_share = max(float(max_power_share), max_stake_share)
         if not 0.0 < self.max_power_share <= 1.0:
             raise ValueError("max voting power share must be in (0, 1]")
 
@@ -158,6 +175,8 @@ class WeightRegistry:
                 "committee_digest": self._committee_digest(),
                 "epoch_size": self.epoch_size,
                 "max_power_share": self.max_power_share,
+                "stakes": {name: int(self.stakes[name]) for name in self.committee},
+                "baseline_factor": float(self.baseline_factor),
                 "current_epoch": 0,
                 "tx_counts": {authority: 0 for authority in self.committee},
                 "pending_rewards": {authority: 0 for authority in self.committee},
@@ -168,7 +187,14 @@ class WeightRegistry:
             state["snapshots"]["0"] = self._make_snapshot(state)
             return state
         with self.path.open(encoding="utf-8") as f:
-            return json.load(f)
+            state = json.load(f)
+            if "stakes" in state:
+                self.stakes = {name: int(state["stakes"].get(name, 1000)) for name in self.committee}
+            if "baseline_factor" in state:
+                self.baseline_factor = float(state["baseline_factor"])
+            if "max_power_share" in state:
+                self.max_power_share = float(state["max_power_share"])
+            return state
 
     def _validate_configuration(self, state: dict) -> None:
         expected = {
@@ -176,7 +202,6 @@ class WeightRegistry:
             "committee": list(self.committee),
             "committee_digest": self._committee_digest(),
             "epoch_size": self.epoch_size,
-            "max_power_share": self.max_power_share,
         }
         for key, value in expected.items():
             if state.get(key) != value:
@@ -206,7 +231,14 @@ class WeightRegistry:
         }
 
     def _allocate_weights(self, tx_counts: Dict[str, int]) -> Dict[str, int]:
-        raw = {name: 1 + max(0, int(tx_counts[name])) for name in self.committee}
+        max_tx = max([max(0, int(tx_counts.get(name, 0))) for name in self.committee] or [0])
+        raw = {}
+        for name in self.committee:
+            stake = max(1, int(self.stakes.get(name, 1000)))
+            tx = max(0, int(tx_counts.get(name, 0)))
+            perf_factor = self.baseline_factor + (1.0 - self.baseline_factor) * ((1.0 + tx) / (1.0 + max_tx))
+            raw[name] = max(1.0, stake * perf_factor)
+
         cap = max(
             int(math.ceil(TOTAL_WEIGHT_UNITS / len(self.committee))),
             int(math.floor(self.max_power_share * TOTAL_WEIGHT_UNITS)),

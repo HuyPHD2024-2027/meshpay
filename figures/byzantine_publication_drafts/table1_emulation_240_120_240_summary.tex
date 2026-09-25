@@ -1,0 +1,30 @@
+% Table 1: Multi-Routing Protocol Benchmark Metrics under 240/120/240 Emulation
+\begin{table}[t]
+\centering
+\small
+\caption{Measured Performance Metrics across Routing Protocols in 240/120/240 Emulation Runs.}
+\label{tab:emulation_240_120_240_results}
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Scenario} & \textbf{Routing} & \textbf{Confirmed TPS} & \textbf{Conf. Rate (\%)} & \textbf{Latency $p_{50}$ (s)} & \textbf{Safety} \\
+\midrule
+\multicolumn{6}{l}{\textit{Scenario 1: Authority Isolation (auth1 cut) + Double Spend}} \\
+& Epidemic & 5.78 & 57.8\% & 10.92\,s & \textbf{0 Violations} \\
+& Spray-and-Wait & 5.45 & 54.5\% & 12.44\,s & \textbf{0 Violations} \\
+& PRoPHET & 4.26 & 42.6\% & 15.96\,s & \textbf{0 Violations} \\
+\midrule
+\multicolumn{6}{l}{\textit{Scenario 2: Targeted Flood at 100 req/s}} \\
+& Epidemic (auth1) & 2.09 & 20.9\% & 13.23\,s & \textbf{0 Violations} \\
+& Epidemic (auth4) & 2.49 & 24.9\% & 9.78\,s & \textbf{0 Violations} \\
+& Spray-and-Wait (auth1) & 2.06 & 20.6\% & 12.80\,s & \textbf{0 Violations} \\
+& Spray-and-Wait (auth4) & 2.36 & 23.6\% & 11.28\,s & \textbf{0 Violations} \\
+& PRoPHET (auth1) & 1.84 & 18.4\% & 15.82\,s & \textbf{0 Violations} \\
+& PRoPHET (auth4) & 2.19 & 21.9\% & 13.27\,s & \textbf{0 Violations} \\
+\midrule
+\multicolumn{6}{l}{\textit{Scenario 3: Honest Authority Packet Loss at 50\% (auth3 silent)}} \\
+& Spray-and-Wait & 4.16 & 41.6\% & 9.75\,s & \textbf{0 Violations} \\
+& Epidemic & 4.48 & 44.8\% & 10.60\,s & \textbf{0 Violations} \\
+& PRoPHET & 3.56 & 35.6\% & 7.72\,s & \textbf{0 Violations} \\
+\bottomrule
+\end{tabular}
+\end{table}

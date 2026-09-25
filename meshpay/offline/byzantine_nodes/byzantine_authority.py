@@ -125,9 +125,15 @@ class ByzantineAuthority(Authority):
         params = self.byzantine_profile.parameters
         senders = {str(value) for value in params.get("senders", [])}
         recipients = {str(value) for value in params.get("recipients", [])}
+        sender_hosts = {str(value) for value in params.get("sender_hosts", [])}
+        recipient_hosts = {str(value) for value in params.get("recipient_hosts", [])}
         if senders and order.sender not in senders:
             return False
         if recipients and order.recipient not in recipients:
+            return False
+        if sender_hosts and order.sender.split("/", 1)[0] not in sender_hosts:
+            return False
+        if recipient_hosts and order.recipient.split("/", 1)[0] not in recipient_hosts:
             return False
         return True
 
