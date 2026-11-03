@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import shutil
@@ -12,7 +13,6 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict
 
@@ -56,202 +56,15 @@ from meshpay.offline.virtual_accounts import make_account_id
 from meshpay.offline.weighted_quorum import WeightRegistry
 from dtn import config as dtn_config
 
+from meshpay.benchmark.payment_config import MeshPayBenchmarkConfig, ROUTER_FILES
+from meshpay.benchmark.scenarios import (
+    STATIC_TOPOLOGIES,
+    station_params, build_initial_balances, create_meshpay_nodes,
+    add_wireless_links, configure_mobility, create_wireless_network,
+)
+from meshpay.benchmark.collectors import NetworkStatsCollector, RawNetworkStatsCollector
+
 DEFAULT_LOG_DIR = ROOT_DIR / "logs" / "benchmarks" / "meshpay_offline"
-
-ROUTER_FILES = {
-    "epidemic": ROOT_DIR / "dtn" / "epidemic.py",
-    "spray-and-wait": ROOT_DIR / "dtn" / "spray_and_wait.py",
-    "prophet": ROOT_DIR / "dtn" / "prophet.py",
-}
-
-@dataclass(frozen=True)
-class MeshPayBenchmarkConfig:
-    routing: str
-    medium: str
-
-    clients: int
-    authorities: int
-    accounts_per_station: int
-    
-    payment_rate: float
-    amount: int
-    initial_balance: int
-
-    duration: float
-    warmup: float
-    settle_time: float
-    max_submit_workers: int
-
-    seed: int
-    log_dir: Path
-    clean: bool
-
-    node_range: float
-    area_width: float
-    area_height: float
-    min_velocity: float
-    max_velocity: float
-    mobility_start: float
-    no_mobility: bool
-
-    plot: bool
-    network_sample_interval: float
-
-    attack: str
-    attack_loss_probability: float
-    attack_tpre: float
-    attack_tatk: float
-    attack_tpost: float
-    attack_target_count: str
-    target_composition: str
-    target_role: str
-    attack_load_rate: float
-    load_source_composition: str
-    load_destination_composition: str
-    load_destination_count: str
-    load_destination_targets: tuple[str, ...] | None
-    isolation_mode: str
-    isolation_reachable_power: float
-    isolation_loss_probability: float
-    isolation_targets: tuple[str, ...] | None
-    keep_debug_logs: bool
-    weight_epoch_size: int
-    max_voting_power_share: float
-    byzantine_config: Path | None
-    run_fingerprint: str | None
-
-    def to_dict(self) -> Dict[str, Any]:
-        data = asdict(self)
-        data["log_dir"] = str(self.log_dir)
-        data["byzantine_config"] = (
-            str(self.byzantine_config) if self.byzantine_config is not None else None
-        )
-        return data
-
-    def validate(self) -> None:
-        if self.routing not in ROUTER_FILES:
-            raise ValueError(f"unsupported routing protocol: {self.routing}")
-
-        if self.medium not in {"adhoc", "mesh"}:
-            raise ValueError("--medium must be one of: adhoc, mesh")
-
-        if self.clients < 1:
-            raise ValueError("--clients must be at least 2")
-
-        if self.authorities < 1:
-            raise ValueError("--authorities must be at least 1")
-
-        if self.accounts_per_station < 1:
-            raise ValueError("--accounts-per-station must be at least 1")
-
-        if self.payment_rate <= 0:
-            raise ValueError("--payment-rate must be greater than 0")
-
-        if self.amount <= 0:
-            raise ValueError("--amount must be greater than 0")
-
-        if self.initial_balance < 0:
-            raise ValueError("--initial-balance must be >= 0")
-
-        if self.duration <= 0:
-            raise ValueError("--duration must be greater than 0")
-
-        if self.warmup < 0:
-            raise ValueError("--warmup must be >= 0")
-
-        if self.settle_time < 0:
-            raise ValueError("--settle-time must be >= 0")
-
-        if self.network_sample_interval <= 0:
-            raise ValueError("--network-sample-interval must be greater than 0")
-
-        if self.max_submit_workers < 1:
-            raise ValueError("--max-submit-workers must be >= 1")
-
-        if self.weight_epoch_size < 1:
-            raise ValueError("--weight-epoch-size must be at least 1")
-
-        if not 0.0 < self.max_voting_power_share <= 1.0:
-            raise ValueError("--max-voting-power-share must be in (0, 1]")
-
-        # Parse now so malformed Byzantine configuration fails before Mininet.
-        load_byzantine_plan(self.byzantine_config)
-
-        if self.node_range <= 0:
-            raise ValueError("--node-range must be greater than 0")
-
-        if self.area_width <= 0:
-            raise ValueError("--area-width must be greater than 0")
-
-        if self.area_height <= 0:
-            raise ValueError("--area-height must be greater than 0")
-
-        if self.min_velocity <= 0:
-            raise ValueError("--min-velocity must be greater than 0")
-
-        if self.max_velocity < self.min_velocity:
-            raise ValueError("--max-velocity must be >= --min-velocity")
-
-        if self.mobility_start < 0:
-            raise ValueError("--mobility-start must be >= 0")
-
-        if self.attack not in {"none", "packetloss", "load", "packetloss-load", "authority-isolation"}:
-            raise ValueError("--attack must be one of: none, packetloss, load, packetloss-load, authority-isolation")
-
-        if not 0.0 <= self.attack_loss_probability <= 1.0:
-            raise ValueError("--attack-loss-probability must be between 0.0 and 1.0")
-
-        if self.attack_tpre < 0:
-            raise ValueError("--attack-tpre must be >= 0")
-
-        if self.attack_tatk < 0:
-            raise ValueError("--attack-tatk must be >= 0")
-
-        if self.attack_tpost < 0:
-            raise ValueError("--attack-tpost must be >= 0")
-
-        if self.attack != "none" and self.attack_tatk <= 0:
-            raise ValueError("--attack-tatk must be greater than 0 when attack is enabled")
-
-        if self.attack != "none" and (
-            self.attack_tpre + self.attack_tatk + self.attack_tpost
-        ) > self.duration:
-            raise ValueError(
-                "--duration must be at least --attack-tpre + --attack-tatk + --attack-tpost"
-            )
-
-        if self.attack_load_rate < 0:
-            raise ValueError("--attack-load-rate must be >= 0")
-
-        if self.target_composition not in {"honest", "byzantine", "mixed"}:
-            raise ValueError("--target-composition must be honest, byzantine, or mixed")
-        if self.target_role not in {"user", "authority", "both"}:
-            raise ValueError("--target-role must be user, authority, or both")
-        for value, option in (
-            (self.load_source_composition, "--load-source-composition"),
-            (self.load_destination_composition, "--load-destination-composition"),
-        ):
-            if value not in {"honest", "byzantine", "mixed"}:
-                raise ValueError(f"{option} must be honest, byzantine, or mixed")
-
-        if self.isolation_mode not in {"cut", "loss", "range"}:
-            raise ValueError("--isolation-mode must be one of: cut, loss, range")
-        if not 0.0 <= self.isolation_reachable_power <= 1.0:
-            raise ValueError("--isolation-reachable-power must be between 0.0 and 1.0")
-        if not 0.0 <= self.isolation_loss_probability <= 1.0:
-            raise ValueError("--isolation-loss-probability must be between 0.0 and 1.0")
-        if self.attack == "authority-isolation" and self.isolation_mode == "range" and not self.no_mobility:
-            raise ValueError("--isolation-mode range requires --no-mobility")
-
-        attack_target_count = str(self.attack_target_count).strip().lower()
-        if attack_target_count not in {"auto", "all"}:
-            try:
-                target_count = int(self.attack_target_count)
-            except ValueError as exc:
-                raise ValueError("--attack-target-count must be auto, all, or a non-negative integer") from exc
-
-            if target_count < 0:
-                raise ValueError("--attack-target-count must be auto, all, or a non-negative integer")
 
 
 def parse_args() -> argparse.Namespace:
@@ -383,6 +196,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Disable mobility.",
     )
+    parser.add_argument("--area-width", type=float, default=200.0)
+    parser.add_argument("--area-height", type=float, default=200.0)
+    parser.add_argument("--min-velocity", type=float, default=0.5)
+    parser.add_argument("--max-velocity", type=float, default=2.0)
+    parser.add_argument("--mobility-start", type=float, default=1.0)
 
     parser.add_argument(
         "--plot",
@@ -400,7 +218,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--attack",
         default="none",
-        choices=["none", "packetloss", "load", "packetloss-load", "authority-isolation"],
+        choices=["none", "packetloss", "load", "packetloss-load", "authority-isolation", "relay"],
         help="Attack mode to run during the benchmark.",
     )
 
@@ -516,6 +334,18 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--run-fingerprint", default=None, help=argparse.SUPPRESS)
 
+    parser.add_argument("--trace", action="store_true", help="Write explicit observational protocol/transport traces.")
+    parser.add_argument("--trace-kernel-radio", action="store_true", help="Sample applied kernel radio/peer/mesh-path state; requires --trace.")
+    parser.add_argument("--trace-directed-probes", action="store_true", help="Sample direct TTL=1 transfers in ad-hoc mode; requires --trace.")
+    parser.add_argument("--trace-radio-frames", action="store_true",
+                        help="Capture inbound raw wireless frames per station; requires --trace.")
+    parser.add_argument("--relay-policy", choices=["honest", "drop_all", "drop_transfer_order", "drop_signed_transfer_order", "probabilistic_drop", "delay"], default="honest")
+    parser.add_argument("--relay-probability", type=float, default=0.0)
+    parser.add_argument("--relay-delay-s", type=float, default=0.0)
+    parser.add_argument("--relay-targets", default=None, help="Comma-separated user station targets for relay attacks or the matched packet-loss control.")
+    parser.add_argument("--static-topology", choices=STATIC_TOPOLOGIES, default="line")
+    parser.add_argument("--propagation-exp", type=float, default=3.2,
+                        help="Log-normal path-loss exponent; default 3.2. Calibrate against observed one-hop transfers.")
     return parser.parse_args()
 
 
@@ -564,11 +394,11 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         log_dir=Path(args.log_dir),
         clean=not args.no_clean,
         node_range=args.node_range,
-        area_width=200.0,
-        area_height=200.0,
-        min_velocity=0.5,
-        max_velocity=2.0,
-        mobility_start=1.0,
+        area_width=args.area_width,
+        area_height=args.area_height,
+        min_velocity=args.min_velocity,
+        max_velocity=args.max_velocity,
+        mobility_start=args.mobility_start,
         no_mobility=args.no_mobility,
         plot=args.plot,
         network_sample_interval=args.network_sample_interval,
@@ -600,11 +430,17 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         max_voting_power_share=args.max_voting_power_share,
         byzantine_config=(Path(args.byzantine_config) if args.byzantine_config else None),
         run_fingerprint=args.run_fingerprint,
+        relay_policy=args.relay_policy,
+        relay_probability=args.relay_probability,
+        relay_delay_s=args.relay_delay_s,
+        relay_targets=(tuple(name.strip() for name in args.relay_targets.split(","))
+                       if args.relay_targets is not None else None),
+        static_topology=args.static_topology,
+        propagation_exp=args.propagation_exp,
     )
 
     config.validate()
     return config
-
 
 
 def prepare_log_dir(config: MeshPayBenchmarkConfig) -> Path:
@@ -721,11 +557,30 @@ def resolve_attack_target_plan(
             "requested_composition": config.target_composition,
             "realized_composition": composition_of(records),
         }
+    elif config.attack in {"relay", "packetloss"} and config.relay_targets is not None:
+        records = classify_names(config.relay_targets, catalog)
+        if any(row["role"] != "user" for row in records):
+            raise ValueError("relay targets must be user stations")
+        composition = composition_of(records)
+        if config.target_composition != "mixed" and composition[config.target_composition] != len(records):
+            raise ValueError("explicit relay targets violate requested actor composition")
+        if config.target_composition == "mixed" and not all(composition.values()):
+            raise ValueError("mixed relay targets require both actor classes")
+        if str(config.attack_target_count) not in {"auto", "all", str(len(records))}:
+            raise ValueError("explicit relay target count differs from --attack-target-count")
+        result["primary"] = {
+            "selection": "explicit_relay_targets", "seed": config.seed,
+            "label": f"{config.attack}:primary", "target_composition": config.target_composition,
+            "target_role": "user", "requested_target_count": config.attack_target_count,
+            "selected_target_count": len(records), "requested_composition": composition,
+            "realized_composition": composition, "eligible_count": config.clients,
+            "targets": [row["name"] for row in records], "target_records": records,
+        }
     else:
         result["primary"] = select_actor_targets(
             catalog,
             composition=config.target_composition,
-            role=config.target_role,
+            role="user" if config.attack == "relay" else config.target_role,
             target_count=config.attack_target_count,
             seed=config.seed,
             label=f"{config.attack}:primary",
@@ -781,344 +636,7 @@ def write_metadata(
         f.write("\n")
 
 
-def station_params(
-    index: int,
-    ip: str,
-    config: MeshPayBenchmarkConfig,
-) -> dict:
-    params = {
-        "ip": ip,
-        "range": config.node_range,
-    }
-
-    if config.no_mobility:
-        # Simple deterministic layout.
-        x = 10 + ((index - 1) * 30)
-        y = 10
-        params["position"] = f"{x:.2f},{y:.2f},0"
-    else:
-        params.update(
-            {
-                "min_x": 0,
-                "max_x": config.area_width,
-                "min_y": 0,
-                "max_y": config.area_height,
-                "min_v": config.min_velocity,
-                "max_v": config.max_velocity,
-            }
-        )
-
-    return params
-
-def build_initial_balances(
-    client_names: list[str],
-    accounts_per_station: int,
-    initial_balance: int,
-    include_physical_accounts: bool = True,
-) -> dict[str, int]:
-    balances: dict[str, int] = {}
-
-    for client_name in client_names:
-        if include_physical_accounts:
-            balances[client_name] = initial_balance
-
-        for index in range(1, accounts_per_station + 1):
-            account_id = make_account_id(client_name, index)
-            balances[account_id] = initial_balance
-
-    return balances
     
-def create_meshpay_nodes(
-    net: Mininet_wifi,
-    config: MeshPayBenchmarkConfig,
-    byzantine_metadata: dict[str, Any],
-):
-    clients = []
-    authorities = []
-
-    client_names = [
-        f"sta{i}"
-        for i in range(1, config.clients + 1)
-    ]
-
-    authority_names = [
-        f"auth{i}"
-        for i in range(1, config.authorities + 1)
-    ]
-
-    initial_balances = build_initial_balances(
-        client_names=client_names,
-        accounts_per_station=config.accounts_per_station,
-        initial_balance=config.initial_balance,
-    )
-
-    index = 1
-    byzantine_clients = set(byzantine_metadata["users"]["byzantine"])
-    byzantine_authorities = set(byzantine_metadata["authorities"]["byzantine"])
-
-    for client_name in client_names:
-        ip = f"10.0.0.{index}/24"
-        params = station_params(index, ip, config)
-
-        client_class = ByzantineClient if client_name in byzantine_clients else Client
-        client_options = {}
-        if client_name in byzantine_clients:
-            client_options["byzantine_profile"] = byzantine_metadata["users"]["profile"]
-            client_options["byzantine_seed"] = byzantine_metadata["users"]["actors"][client_name]["seed"]
-
-        client = net.addStation(
-            client_name,
-            cls=client_class,
-            committee=authority_names,
-            initial_balance=config.initial_balance,
-            accounts_per_station=config.accounts_per_station,
-            weight_state_path=config.log_dir / "weighted_quorum_state.json",
-            weight_epoch_size=config.weight_epoch_size,
-            max_voting_power_share=config.max_voting_power_share,
-            **client_options,
-            **params,
-        )
-
-        clients.append(client)
-        index += 1
-
-    for authority_name in authority_names:
-        ip = f"10.0.0.{index}/24"
-        params = station_params(index, ip, config)
-
-        authority_class = ByzantineAuthority if authority_name in byzantine_authorities else Authority
-        authority_options = {}
-        if authority_name in byzantine_authorities:
-            authority_options["byzantine_profile"] = byzantine_metadata["authorities"]["profile"]
-            authority_options["byzantine_seed"] = byzantine_metadata["authorities"]["actors"][authority_name]["seed"]
-
-        authority = net.addStation(
-            authority_name,
-            cls=authority_class,
-            committee=authority_names,
-            initial_balances=initial_balances,
-            port=8000 + index,
-            weight_state_path=config.log_dir / "weighted_quorum_state.json",
-            weight_epoch_size=config.weight_epoch_size,
-            max_voting_power_share=config.max_voting_power_share,
-            **authority_options,
-            **params,
-        )
-
-        authorities.append(authority)
-        index += 1
-
-    return clients, authorities
-
-
-def add_wireless_links(net: Mininet_wifi, nodes, medium: str) -> None:
-    for node in nodes:
-        intf = f"{node.name}-wlan0"
-
-        if medium == "adhoc":
-            net.addLink(
-                node,
-                cls=adhoc,
-                intf=intf,
-                ssid="meshpayOfflineBench",
-                mode="g",
-                channel=5,
-                ht_cap="HT40+",
-            )
-
-        elif medium == "mesh":
-            net.addLink(
-                node,
-                cls=mesh,
-                intf=intf,
-                ssid="meshpayOfflineBenchMesh",
-                channel=5,
-                ht_cap="HT40+",
-            )
-
-
-def configure_mobility(
-    net: Mininet_wifi,
-    config: MeshPayBenchmarkConfig,
-) -> None:
-    if config.no_mobility:
-        info("*** Mobility disabled\n")
-        return
-
-    info("*** Configuring Mininet-WiFi mobility model: RandomDirection\n")
-
-    net.setMobilityModel(
-        time=config.mobility_start,
-        model="RandomDirection",
-        max_x=config.area_width,
-        max_y=config.area_height,
-        seed=config.seed,
-    )
-class NetworkStatsCollector(threading.Thread):
-    def __init__(self, runtime: MeshPayRuntime, nodes, interval: float = 5.0):
-        super().__init__(name="NetworkStatsCollector")
-        self.runtime = runtime
-        self.nodes = nodes
-        self.interval = interval
-        self.stop_event = threading.Event()
-        self.daemon = True
-
-    def _parse_dev_line(self, raw_output: str, iface: str) -> dict[str, int] | None:
-        for line in raw_output.splitlines():
-            if iface not in line:
-                continue
-            if ":" not in line:
-                continue
-            try:
-                parts = line.split(":", 1)[1].split()
-                if len(parts) >= 12:
-                    return {
-                        "rx_bytes": int(parts[0]),
-                        "rx_packets": int(parts[1]),
-                        "rx_errs": int(parts[2]),
-                        "rx_drop": int(parts[3]),
-                        "tx_bytes": int(parts[8]),
-                        "tx_packets": int(parts[9]),
-                        "tx_errs": int(parts[10]),
-                        "tx_drop": int(parts[11]),
-                    }
-            except (ValueError, IndexError):
-                pass
-        return None
-
-    def run(self) -> None:
-        from meshpay.mininet_cmd import safe_node_cmd
-
-        # First collection immediately
-        timestamp = time.time()
-        for node in self.nodes:
-            iface = node.params.get("wlan", [f"{node.name}-wlan0"])[0]
-            try:
-                res = safe_node_cmd(node, f"cat /proc/net/dev | grep {iface}")
-                stats = self._parse_dev_line(res, iface)
-                if stats:
-                    self.runtime.record_event(
-                        {
-                            "event": "network_stats",
-                            "node": node.name,
-                            "time": timestamp,
-                            **stats,
-                        }
-                    )
-            except Exception:
-                pass
-
-        # Subsequent collections every interval
-        while not self.stop_event.wait(self.interval):
-            timestamp = time.time()
-            for node in self.nodes:
-                iface = node.params.get("wlan", [f"{node.name}-wlan0"])[0]
-                try:
-                    res = safe_node_cmd(node, f"cat /proc/net/dev | grep {iface}")
-                    stats = self._parse_dev_line(res, iface)
-                    if stats:
-                        self.runtime.record_event(
-                            {
-                                "event": "network_stats",
-                                "node": node.name,
-                                "time": timestamp,
-                                **stats,
-                            }
-                        )
-                except Exception:
-                    pass
-
-    def stop(self) -> None:
-        self.stop_event.set()
-        from meshpay.mininet_cmd import safe_node_cmd
-        timestamp = time.time()
-        for node in self.nodes:
-            iface = node.params.get("wlan", [f"{node.name}-wlan0"])[0]
-            try:
-                res = safe_node_cmd(node, f"cat /proc/net/dev | grep {iface}")
-                stats = self._parse_dev_line(res, iface)
-                if stats:
-                    self.runtime.record_event(
-                        {
-                            "event": "network_stats",
-                            "node": node.name,
-                            "time": timestamp,
-                            **stats,
-                        }
-                    )
-            except Exception:
-                pass
-        self.join(timeout=2.0)
-
-
-class RawNetworkStatsCollector(threading.Thread):
-    def __init__(self, log_dir: Path | str, nodes, interval: float = 1.0, benchmark_started_at: float = 0.0):
-        super().__init__(name="RawNetworkStatsCollector")
-        self.log_dir = Path(log_dir)
-        self.nodes = nodes
-        self.interval = interval
-        self.benchmark_started_at = benchmark_started_at
-        self.stop_event = threading.Event()
-        self.daemon = True
-        self.output_file = self.log_dir / "network_raw.jsonl"
-
-    def _collect_once(self) -> None:
-        from meshpay.mininet_cmd import safe_node_cmd
-        timestamp = time.time()
-        relative_timestamp = timestamp - self.benchmark_started_at
-        
-        records = []
-        for node in self.nodes:
-            iface = node.params.get("wlan", [f"{node.name}-wlan0"])[0]
-            try:
-                cmd = f"cat /sys/class/net/{iface}/statistics/rx_bytes " \
-                      f"/sys/class/net/{iface}/statistics/tx_bytes " \
-                      f"/sys/class/net/{iface}/statistics/rx_packets " \
-                      f"/sys/class/net/{iface}/statistics/tx_packets " \
-                      f"/sys/class/net/{iface}/statistics/rx_dropped " \
-                      f"/sys/class/net/{iface}/statistics/tx_dropped " \
-                      f"/sys/class/net/{iface}/statistics/rx_errors " \
-                      f"/sys/class/net/{iface}/statistics/tx_errors"
-                res = safe_node_cmd(node, cmd)
-                lines = res.strip().splitlines()
-                if len(lines) == 8:
-                    records.append({
-                        "node": node.name,
-                        "iface": iface,
-                        "time": timestamp,
-                        "relative_time_s": relative_timestamp,
-                        "rx_bytes": int(lines[0]),
-                        "tx_bytes": int(lines[1]),
-                        "rx_packets": int(lines[2]),
-                        "tx_packets": int(lines[3]),
-                        "rx_dropped": int(lines[4]),
-                        "tx_dropped": int(lines[5]),
-                        "rx_errors": int(lines[6]),
-                        "tx_errors": int(lines[7]),
-                    })
-            except Exception:
-                pass
-        
-        if records:
-            try:
-                with self.output_file.open("a", encoding="utf-8") as f:
-                    for record in records:
-                        f.write(json.dumps(record) + "\n")
-            except Exception:
-                pass
-
-    def run(self) -> None:
-        self._collect_once()
-        while not self.stop_event.wait(self.interval):
-            self._collect_once()
-
-    def stop(self) -> None:
-        self.stop_event.set()
-        try:
-            self._collect_once()
-        except Exception:
-            pass
-        self.join(timeout=2.0)
 
 
 def run_payment_traffic(
@@ -1181,75 +699,77 @@ def run_payment_traffic(
         interval=config.network_sample_interval,
         benchmark_started_at=started_at
     )
-    stats_collector.start()
-
-    if attack_controller is not None:
-        attack_controller.start(started_at)
-
-    traffic_lock = threading.Lock()
-    submit_locks = {client.name: threading.Lock() for client in clients}
-    currently_submitting = set()
-    available_senders = deque(all_accounts)
-    submitted_success = 0
-    submitted_total = 0
-    last_backpressure_log = 0.0
-    next_submit_at = started_at
-    submit_interval = 1.0 / config.payment_rate
-
-    def byzantine_phase(now: float) -> str:
-        if config.attack == "none":
-            return "always"
-        elapsed = max(0.0, now - started_at)
-        if elapsed < config.attack_tpre:
-            return "pre_attack"
-        if elapsed < config.attack_tpre + config.attack_tatk:
-            return "during_attack"
-        return "post_attack"
-
-    def worker_task(sender, recipient):
-        nonlocal submitted_success, submitted_total
-        host = sender.split("/", 1)[0]
-        try:
-            # Serialise payment submission per physical source node.  A single
-            # Mininet node shell cannot safely run multiple node.cmd() calls at
-            # once, and each payment injection uses that shell to contact the
-            # in-memory DTN daemon.
-            with submit_locks[host]:
-                runtime.pay_account(
-                    sender_account=sender,
-                    recipient_account=recipient,
-                    amount=config.amount,
-                    byzantine_phase=byzantine_phase(time.time()),
-                )
-            with traffic_lock:
-                submitted_success += 1
-        except Exception as exc:
-            runtime.record_event(
-                {
-                    "event": "payment_submit_failed",
-                    "sender": sender,
-                    "recipient": recipient,
-                    "amount": config.amount,
-                    "error": f"{type(exc).__name__}: {exc!r}",
-                }
-            )
-        finally:
-            client = client_by_name[host]
-            with client._lock:
-                can_reuse = client.can_pay_from(sender, config.amount)
-            with traffic_lock:
-                currently_submitting.discard(sender)
-                if can_reuse:
-                    available_senders.append(sender)
-
-    max_workers = max(1, int(config.max_submit_workers))
-    info(f"*** Using ThreadPoolExecutor with {max_workers} workers\n")
-
-    target_payments = int(config.payment_rate * traffic_duration)
-
     traffic_completed = False
+    collector_started = False
 
     try:
+        stats_collector.start()
+        collector_started = True
+
+        if attack_controller is not None:
+            attack_controller.start(started_at)
+
+        traffic_lock = threading.Lock()
+        submit_locks = {client.name: threading.Lock() for client in clients}
+        currently_submitting = set()
+        available_senders = deque(all_accounts)
+        submitted_success = 0
+        submitted_total = 0
+        last_backpressure_log = 0.0
+        next_submit_at = started_at
+        submit_interval = 1.0 / config.payment_rate
+
+        def byzantine_phase(now: float) -> str:
+            if config.attack == "none":
+                return "always"
+            elapsed = max(0.0, now - started_at)
+            if elapsed < config.attack_tpre:
+                return "pre_attack"
+            if elapsed < config.attack_tpre + config.attack_tatk:
+                return "during_attack"
+            return "post_attack"
+
+        def worker_task(sender, recipient):
+            nonlocal submitted_success, submitted_total
+            host = sender.split("/", 1)[0]
+            try:
+                # Serialise payment submission per physical source node.  A single
+                # Mininet node shell cannot safely run multiple node.cmd() calls at
+                # once, and each payment injection uses that shell to contact the
+                # in-memory DTN daemon.
+                with submit_locks[host]:
+                    runtime.pay_account(
+                        sender_account=sender,
+                        recipient_account=recipient,
+                        amount=config.amount,
+                        byzantine_phase=byzantine_phase(time.time()),
+                    )
+                with traffic_lock:
+                    submitted_success += 1
+            except Exception as exc:
+                runtime.record_event(
+                    {
+                        "event": "payment_submit_failed",
+                        "sender": sender,
+                        "recipient": recipient,
+                        "amount": config.amount,
+                        "error": f"{type(exc).__name__}: {exc!r}",
+                    }
+                )
+            finally:
+                client = client_by_name[host]
+                with client._lock:
+                    can_reuse = client.can_pay_from(sender, config.amount)
+                with traffic_lock:
+                    currently_submitting.discard(sender)
+                    if can_reuse:
+                        available_senders.append(sender)
+
+        max_workers = max(1, int(config.max_submit_workers))
+        info(f"*** Using ThreadPoolExecutor with {max_workers} workers\n")
+
+        target_payments = int(config.payment_rate * traffic_duration)
+
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             while True:
                 now = time.time()
@@ -1310,27 +830,26 @@ def run_payment_traffic(
                         next_submit_at = time.time()
 
                 executor.submit(worker_task, sender_account, recipient_account)
+        submission_finished_at = time.time()
+
+        runtime.record_event(
+            {
+                "event": "payment_submission_finished",
+                "submitted": submitted_success,
+                "submission_duration_s": submission_finished_at - started_at,
+                "physical_client_stations": len(clients),
+                "accounts_per_station": config.accounts_per_station,
+                "total_virtual_accounts": len(all_accounts),
+            }
+        )
+
+        ended_at = time.time()
+
         traffic_completed = True
+        return started_at, ended_at, stats_collector
     finally:
-        if not traffic_completed:
+        if collector_started and not traffic_completed:
             stats_collector.stop()
-
-    submission_finished_at = time.time()
-
-    runtime.record_event(
-        {
-            "event": "payment_submission_finished",
-            "submitted": submitted_success,
-            "submission_duration_s": submission_finished_at - started_at,
-            "physical_client_stations": len(clients),
-            "accounts_per_station": config.accounts_per_station,
-            "total_virtual_accounts": len(all_accounts),
-        }
-    )
-
-    ended_at = time.time()
-
-    return started_at, ended_at, stats_collector
 
 def print_summary(report: dict) -> None:
     pm = report["payment_metrics"]
@@ -1401,38 +920,40 @@ def _restore_env(previous: dict[str, str | None]) -> None:
             os.environ[name] = value
 
 
-def topology(config: MeshPayBenchmarkConfig) -> None:
+def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False, trace_kernel_radio: bool = False,
+             trace_directed_probes: bool = False, trace_radio_frames: bool = False) -> None:
+    if trace_kernel_radio and not trace_enabled:
+        raise ValueError("kernel radio tracing requires --trace")
+    if trace_directed_probes and (not trace_enabled or config.medium != "adhoc"):
+        raise ValueError("directed probes require --trace and --medium adhoc")
+    if trace_radio_frames and not trace_enabled:
+        raise ValueError("radio frame capture requires --trace")
     router_file = router_file_for(config.routing)
     prepare_log_dir(config)
     byzantine_metadata = resolve_byzantine_metadata(config)
     attack_target_plan = resolve_attack_target_plan(config, byzantine_metadata)
     write_metadata(config, byzantine_metadata, attack_target_plan)
+    if trace_enabled:
+        from meshpay.benchmark.run_artifacts import write_new_json
+        write_new_json(config.log_dir / "instrumentation_config.json", {
+            "schema_version": 1, "enabled": True, "scenario_id": config.log_dir.name,
+            "seed": config.seed, "trace_directory": str(config.log_dir / "traces"),
+            "contact_layer": "transport", "physical_one_hop_verified": False,
+            "transport_payload_goodput_schema_version": 1,
+            "protocol_hop_trace_schema_version": 1,
+            "kernel_radio_enabled": trace_kernel_radio,
+            "directed_probes_enabled": trace_directed_probes,
+            "radio_frame_capture_enabled": trace_radio_frames,
+            "radio_frame_capture_basis": "inbound_tcpdump_pcap",
+            "directed_probe_size_bytes": 4096 if trace_directed_probes else None,
+            "directed_probe_interval_s": 15 if trace_directed_probes else None,
+            "kernel_radio_min_interval_s": max(5, config.network_sample_interval),
+            "requested_radio": {"channel": 5, "ssid": "meshpayOfflineBenchMesh" if config.medium == "mesh" else "meshpayOfflineBench",
+                                "medium": config.medium},
+        })
 
-    net = Mininet_wifi(link=wmediumd, wmediumd_mode=interference)
-
-    info("*** Creating MeshPay benchmark clients and authorities\n")
-    clients, authorities = create_meshpay_nodes(net, config, byzantine_metadata)
+    net, clients, authorities = create_wireless_network(config, byzantine_metadata)
     nodes = clients + authorities
-
-    info("*** Configuring propagation model\n")
-    net.setPropagationModel(model="logNormalShadowing", exp=3.2, variance=2.0)
-
-    info("*** Configuring nodes\n")
-    net.configureNodes()
-
-    info(f"*** Configuring wireless medium={config.medium}\n")
-    add_wireless_links(net, nodes, config.medium)
-
-    if config.plot:
-        net.plotGraph(
-            max_x=int(config.area_width + 20),
-            max_y=int(config.area_height + 20),
-        )
-
-    configure_mobility(net, config)
-
-    info("*** Building network\n")
-    net.build()
 
     runtime = MeshPayRuntime(
         net=net,
@@ -1447,6 +968,12 @@ def topology(config: MeshPayBenchmarkConfig) -> None:
         # Mininet-WiFi link type.  Without this, --medium adhoc accidentally
         # starts DTN routers in mesh mode, which can collapse delivery.
         medium=config.medium,
+        trace_dir=config.log_dir / "traces" if trace_enabled else None,
+        trace_seed=config.seed, trace_scenario_id=config.log_dir.name,
+        trace_sample_interval=config.network_sample_interval,
+        trace_kernel_radio=trace_kernel_radio,
+        trace_directed_probes=trace_directed_probes,
+        trace_radio_frames=trace_radio_frames,
     )
 
     attack_controller = None
@@ -1478,6 +1005,9 @@ def topology(config: MeshPayBenchmarkConfig) -> None:
             isolation_targets=config.isolation_targets,
             weight_registry=clients[0].weight_registry,
             mobility_disabled=config.no_mobility,
+            relay_policy=config.relay_policy,
+            relay_probability=config.relay_probability,
+            relay_delay_s=config.relay_delay_s,
         )
 
     started_at = time.time()
@@ -1628,7 +1158,9 @@ def main() -> None:
     args = parse_args()
     config = build_config(args)
 
-    topology(config)
+    topology(config, trace_enabled=args.trace, trace_kernel_radio=args.trace_kernel_radio,
+             trace_directed_probes=args.trace_directed_probes,
+             trace_radio_frames=args.trace_radio_frames)
 
 
 if __name__ == "__main__":

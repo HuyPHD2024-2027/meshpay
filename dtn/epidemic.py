@@ -62,6 +62,8 @@ def main() -> None:
         static_peers=args.peer,
         control_socket=args.control_socket,
         delivery_socket=args.delivery_socket,
+        trace_file=args.trace_file, trace_seed=args.trace_seed,
+        trace_scenario=args.trace_scenario, trace_role=args.trace_role,
     )
     router.run()
 

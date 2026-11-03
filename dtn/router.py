@@ -20,6 +20,8 @@ from typing import Dict, List, Optional, Set, Tuple
 from dtn import config
 from dtn.bundle import Bundle
 from dtn.store import BundleStore
+from dtn.observations import normalize_router_event
+from attacks.relay_policy import RelayFaultPolicy, RelayPolicyConfig, payload_kind
 
 
 # ---------------------------------------------------------------------------
@@ -122,12 +124,23 @@ class DTNRouter:
         static_peers: List[Tuple[str, str, str | None]] | None = None,
         control_socket: str | Path | None = None,
         delivery_socket: str | Path | None = None,
+        trace_file: str | Path | None = None,
+        trace_seed: int = 0,
+        trace_scenario: str = "preflight",
+        trace_role: str = "unknown",
     ) -> None:
         if discovery_mode not in {"adhoc", "mesh"}:
             raise ValueError("discovery_mode must be one of: adhoc, mesh")
 
         self.node             = node
         self.store            = BundleStore(store_path)
+        self.relay_fault = RelayFaultPolicy(node)
+        self.trace = None
+        if trace_file is not None:
+            from dtn.transport_trace import TransportTrace
+            from dtn.tracing import TraceContext
+            self.trace = TransportTrace(Path(trace_file), TraceContext(trace_scenario, trace_seed, node, trace_role, "router"))
+            self.store.trace = self.trace
         self.control_socket   = Path(control_socket) if control_socket else None
         self.delivery_socket  = Path(delivery_socket) if delivery_socket else None
         self.discovery_port   = int(discovery_port)
@@ -140,10 +153,9 @@ class DTNRouter:
         # Mesh needs more headroom for connect/socket/backoff due to emulation
         # load — but we no longer clamp success_cooldown, which was causing
         # connection storms (nodes reconnecting 4× per second with nothing to do).
-        is_mesh = self.discovery_mode == "mesh"
-        self.connect_timeout  = max(float(connect_timeout), 10.0) if is_mesh else float(connect_timeout)
-        self.socket_timeout   = max(float(socket_timeout),  30.0) if is_mesh else float(socket_timeout)
-        self.max_backoff      = max(float(max_backoff),     10.0) if is_mesh else float(max_backoff)
+        self.connect_timeout, self.socket_timeout, self.max_backoff = config.effective_timeouts(
+            self.discovery_mode, connect_timeout, socket_timeout, max_backoff,
+        )
         self.success_cooldown = float(success_cooldown)   # no clamp — use config value
 
         # Cooldown after an exchange where nothing was transferred.
@@ -214,6 +226,7 @@ class DTNRouter:
         self._mesh_bypass_symmetry:   Set[str] = set()  # peers that should skip the symmetry guard on next schedule
         self._mesh_probe_cursor    = 0
         self._mesh_exchange_cursor = 0
+        self._adhoc_probe_cursor   = 0
 
     # ------------------------------------------------------------------
     # Static helpers
@@ -233,10 +246,7 @@ class DTNRouter:
         self.store.record_event(entry)
 
     def record_event(self, event: dict) -> None:
-        event = dict(event)
-        event.setdefault("time", time.time())
-        event.setdefault("node", self.node)
-        self.store.record_event(event)
+        self.store.record_event(normalize_router_event(event, self.node, time.time()))
 
     def _transport_stats_loop(self) -> None:
         """Emit one compact aggregate snapshot per minute for auditability."""
@@ -284,11 +294,35 @@ class DTNRouter:
         return bundle.to_dict()
 
     def _bundles_to_batch(self, bundles: List[Bundle], peer_node: str) -> dict:
-        """Pack all bundles into one message for a single compress call."""
-        return {
-            "type":    "bundle_batch",
+        """Pack bundles unchanged; optional metadata correlates trace receipts."""
+        message = {
+            "type": "bundle_batch",
             "bundles": [self.bundle_to_wire(b, peer_node) for b in bundles],
         }
+        if self.trace is not None:
+            message["observation_exchange_id"] = self.trace.begin_batch(peer_node, bundles)
+        return message
+
+    def _relay_visible_bundles(self, bundles: List[Bundle], peer_node: str) -> List[Bundle]:
+        visible = []
+        for bundle in bundles:
+            was_held = bundle.bundle_id in self.relay_fault._held_until
+            decision = self.relay_fault.decision(bundle)
+            if decision == "pass":
+                if was_held:
+                    self.record_event({"event": "relay_bundle_released", "bundle_id": bundle.bundle_id,
+                                       "peer": peer_node})
+                visible.append(bundle)
+            elif decision == "drop":
+                if self.store.discard(bundle.bundle_id):
+                    self.record_event({"event": "relay_bundle_suppressed", "policy": self.relay_fault.config.policy,
+                                       "bundle_id": bundle.bundle_id, "src": bundle.src, "dst": bundle.dst,
+                                       "peer": peer_node, "payload_type": payload_kind(bundle),
+                                       "transit": True, "action": "drop"})
+            else:
+                self.record_event({"event": "relay_bundle_held", "bundle_id": bundle.bundle_id,
+                                   "peer": peer_node, "release_at": self.relay_fault._held_until[bundle.bundle_id]})
+        return visible
 
     def _bounded_bundles(self, bundles: List[Bundle]) -> List[Bundle]:
         """Apply both bundle-count and approximate wire-byte contact budgets."""
@@ -412,6 +446,10 @@ class DTNRouter:
     def remember_bundle(self, bundle: Bundle) -> bool:
         """Store a received bundle if it is new and not yet expired."""
         if bundle.expired():
+            if self.trace is not None:
+                self.record_event({"event": "bundle_expired", "bundle_id": bundle.bundle_id,
+                                   "src": bundle.src, "dst": bundle.dst, "created_at": bundle.created_at,
+                                   "ttl": bundle.ttl, "reason": "expired_on_arrival"})
             return False
 
         # Vaccine pruning: drop superseded transfer/signed bundles.
@@ -423,9 +461,15 @@ class DTNRouter:
                     or bundle.payload.get("data", {}).get("i")
                 )
                 if order_id and order_id in self.store.confirmed_order_ids:
+                    if self.trace is not None:
+                        self.record_event({"event": "bundle_dropped", "bundle_id": bundle.bundle_id,
+                                           "reason": "superseded_by_confirmation"})
                     return False
 
         if self.store.has(bundle.bundle_id):
+            if self.trace is not None:
+                self.record_event({"event": "bundle_dropped", "bundle_id": bundle.bundle_id,
+                                   "reason": "duplicate_bundle"})
             return False
 
         bundle.add_hop(self.node)
@@ -455,6 +499,23 @@ class DTNRouter:
             try:
                 metadata = self.received_bundle_metadata(bundle_data)
                 bundle   = Bundle.from_dict(bundle_data)
+                decision = self.relay_fault.decision(bundle)
+                if self.relay_fault.active and self.relay_fault.transit(bundle):
+                    self.record_event({"event": "relay_bundle_considered", "policy": self.relay_fault.config.policy,
+                                       "bundle_id": bundle.bundle_id, "peer": peer_node,
+                                       "payload_type": payload_kind(bundle), "action": decision,
+                                       "src": bundle.src, "dst": bundle.dst, "transit": True})
+                if decision == "drop":
+                    self.record_event({"event": "relay_bundle_suppressed", "policy": self.relay_fault.config.policy,
+                                       "bundle_id": bundle.bundle_id, "src": bundle.src, "dst": bundle.dst,
+                                       "peer": peer_node, "payload_type": payload_kind(bundle),
+                                       "transit": True, "action": "drop"})
+                    continue
+                if decision == "hold":
+                    self.record_event({"event": "relay_bundle_delayed", "policy": "delay",
+                                       "bundle_id": bundle.bundle_id, "src": bundle.src, "dst": bundle.dst,
+                                       "peer": peer_node, "transit": True,
+                                       "release_at": self.relay_fault._held_until[bundle.bundle_id]})
                 stored   = self.remember_bundle(bundle)
                 if stored:
                     received_count += 1
@@ -572,6 +633,20 @@ class DTNRouter:
                         "received": len(bundle_ids),
                         "bundle_ids": bundle_ids,
                     })
+                    writer.flush()
+                    continue
+
+                if request.get("type") == "relay_policy_update":
+                    try:
+                        policy = RelayPolicyConfig(**request["config"])
+                        active = request.get("active") is True
+                        self.relay_fault.configure(policy, active)
+                        self.record_event({"event": "relay_policy_active" if active else "relay_policy_inactive",
+                                           "policy": policy.policy, "probability": policy.probability,
+                                           "delay_s": policy.delay_s, "seed": policy.seed})
+                        self._send(writer, {"type": "relay_policy_ack", "active": active, "policy": policy.policy})
+                    except (KeyError, TypeError, ValueError) as exc:
+                        self._send(writer, {"type": "error", "error": str(exc)})
                     writer.flush()
                     continue
 
@@ -702,13 +777,9 @@ class DTNRouter:
                     self._backoff[key] = self.empty_sync_cooldown + random.uniform(0.0, 0.5)
             elif not deferred:
                 self._backoff[key] = min(current * 2.0, self.max_backoff)
-
-            # Anchor the attempt timestamp to completion rather than start.
-            # This prevents the backoff window from having already expired by
-            # the time _finish_exchange_attempt runs (which would trigger an
-            # immediate reconnection storm after a packet-loss attack ends).
-            if not deferred:
                 self._last_attempt[key] = time.time()
+            else:
+                self._last_attempt[key] = time.time() + random.uniform(0.1, 0.3)
 
     def _reset_peer_backoff(self, peer_node: str, peer_ip: str, peer_port: int) -> None:
         """Clear backoff immediately (called when new bundles arrive)."""
@@ -808,6 +879,8 @@ class DTNRouter:
                 self.observe_peer_summary(peer_node, request)
 
                 local_bundles, local_ids = self.store.snapshot()
+                local_bundles = self._relay_visible_bundles(local_bundles, peer_node)
+                local_ids = {b.bundle_id for b in local_bundles}
                 bundles_for_peer = self._bounded_bundles(
                     self.select_bundles_for_peer(
                         peer_ids, peer_node, local_snapshot=local_bundles
@@ -829,12 +902,15 @@ class DTNRouter:
                 if not batch_data:
                     return
                 self._remember_peer_has(peer_node, batch_data.get("ack_ids", []))
+                if self.trace is not None:
+                    self.trace.acknowledge(peer_node, batch_data.get("observation_ack_exchange_id"), batch_data.get("ack_ids", []))
                 received_count = self._process_incoming_batch(batch_data, peer_node)
                 received_ids = self._batch_bundle_ids(batch_data)
 
                 sent_bytes += self._send(writer, {
                     "type": "exchange_ack",
                     "ids": received_ids,
+                    **({"observation_exchange_id": batch_data.get("observation_exchange_id")} if self.trace is not None else {}),
                 })
                 writer.flush()
 
@@ -995,11 +1071,15 @@ class DTNRouter:
 
             # 5. Select bundles WITHOUT local_snapshot so the store is rescanned
             #    and bundles received in step 4 are visible for forwarding here.
+            local_bundles, _ = self.store.snapshot()
             bundles_for_peer = self._bounded_bundles(
-                self.select_bundles_for_peer(peer_ids, peer_node)
+                self.select_bundles_for_peer(peer_ids, peer_node,
+                    local_snapshot=self._relay_visible_bundles(local_bundles, peer_node))
             )
             outgoing_batch = self._bundles_to_batch(bundles_for_peer, peer_node)
             outgoing_batch["ack_ids"] = self._batch_bundle_ids(batch_data)
+            if self.trace is not None:
+                outgoing_batch["observation_ack_exchange_id"] = batch_data.get("observation_exchange_id")
             sent_bytes += self._send(writer, outgoing_batch)
             writer.flush()
 
@@ -1008,6 +1088,8 @@ class DTNRouter:
             if ack.get("type") != "exchange_ack":
                 raise ConnectionError(f"invalid exchange acknowledgement: {ack!r}")
             self._remember_peer_has(peer_node, ack.get("ids", []))
+            if self.trace is not None:
+                self.trace.acknowledge(peer_node, ack.get("observation_exchange_id"), ack.get("ids", []))
 
             sent_count = len(bundles_for_peer)
 
@@ -1107,7 +1189,7 @@ class DTNRouter:
         peer_node: str,
         peer_ip: str,
         peer_port: int,
-        force: bool = True,
+        force: bool = False,
     ) -> None:
         threading.Thread(
             target=self.exchange_with_peer,
@@ -1121,15 +1203,9 @@ class DTNRouter:
     # ------------------------------------------------------------------
 
     def _push_new_bundle_to_peers(self, peers: Dict[str, str]) -> None:
-        """Reset backoff for all known peers and trigger exchanges.
-
-        Backoff is cleared first so peers in exponential-backoff hold still
-        receive the push immediately.
-        """
+        """Trigger exchange attempts for known peers without bypassing backoff."""
         for peer_node, peer_ip in list(peers.items()):
-            self._reset_peer_backoff(peer_node, peer_ip, self.exchange_port)
-        for peer_node, peer_ip in list(peers.items()):
-            self._start_exchange_thread(peer_node, peer_ip, self.exchange_port, force=True)
+            self._start_exchange_thread(peer_node, peer_ip, self.exchange_port, force=False)
 
     # ------------------------------------------------------------------
     # UDP discovery — shared helpers
@@ -1244,16 +1320,16 @@ class DTNRouter:
 
             # adhoc: a unicast reply proves bidirectional reachability.
             self.peers[peer_node] = peer_ip
-            self._reset_peer_backoff(peer_node, peer_ip, peer_port)
 
             # Only the lexicographically smaller node initiates to avoid
             # simultaneous duplicate connections.
+            # Respect peer backoff and active exchanges (force=False).
             if self.node < peer_node:
                 self.record_event({
                     "event": "peer_reply_exchange_initiated",
                     "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port,
                 })
-                self._start_exchange_thread(peer_node, peer_ip, peer_port, force=True)
+                self._start_exchange_thread(peer_node, peer_ip, peer_port, force=False)
             else:
                 self.record_event({
                     "event": "peer_reply_exchange_skipped_symmetry",
@@ -1294,11 +1370,20 @@ class DTNRouter:
 
             if now >= next_discovery:
                 self._prune_seen_discovery_nonces()
-                static_ips = [
+                all_static = [
                     ip for node, (ip, _mac) in self.static_peers.items()
                     if node != self.node
                 ]
-                self._send_discovery_request(send_sock, broadcasts + static_ips)
+                # Broadcast reaches all immediate physical 1-hop neighbours.
+                # In addition, probe a small rotating slice of static peers (2 per round)
+                # to maintain discovery without flooding the wireless channel with unicasts.
+                probe_targets = list(broadcasts)
+                if all_static:
+                    window = min(2, len(all_static))
+                    for i in range(window):
+                        probe_targets.append(all_static[(self._adhoc_probe_cursor + i) % len(all_static)])
+                    self._adhoc_probe_cursor = (self._adhoc_probe_cursor + window) % len(all_static)
+                self._send_discovery_request(send_sock, list(dict.fromkeys(probe_targets)))
                 next_discovery = now + self.discovery_interval + random.uniform(0.0, self.discovery_interval * 0.25)
 
             # Check for new bundles BEFORE blocking on recvfrom so the push
@@ -1698,6 +1783,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--success-cooldown",         type=float, default=config.DEFAULT_SUCCESS_COOLDOWN)
     parser.add_argument("--control-socket", help="Unix-domain socket for runtime -> daemon bundle injection.")
     parser.add_argument("--delivery-socket", help="Unix-domain socket for daemon -> runtime delivered payload events.")
+    parser.add_argument("--trace-file", default=None)
+    parser.add_argument("--trace-seed", type=int, default=0)
+    parser.add_argument("--trace-scenario", default="preflight")
+    parser.add_argument("--trace-role", choices=["user", "authority", "relay", "unknown"], default="unknown")
     parser.add_argument("--inject",       action="store_true")
     parser.add_argument("--dst")
     parser.add_argument("--payload")
@@ -1734,6 +1823,8 @@ def main() -> None:
         static_peers=args.peer,
         control_socket=args.control_socket,
         delivery_socket=args.delivery_socket,
+        trace_file=args.trace_file, trace_seed=args.trace_seed,
+        trace_scenario=args.trace_scenario, trace_role=args.trace_role,
     )
     router.run()
 

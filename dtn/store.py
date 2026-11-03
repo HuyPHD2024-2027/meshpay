@@ -121,6 +121,15 @@ class BundleStore:
                 return None
             return bundle
 
+    def discard(self, bundle_id: str) -> bool:
+        """Remove one stored bundle after an explicit relay decision."""
+        with self._lock:
+            removed = self._bundles.pop(bundle_id, None)
+            self._bundle_order_ids.pop(bundle_id, None)
+            if removed is not None:
+                self.diagnostics["bundles_deleted"] += 1
+            return removed is not None
+
     def all(self) -> List[Bundle]:
         with self._lock:
             self._prune_expired_unlocked()
@@ -211,6 +220,9 @@ class BundleStore:
                 if len(self.events) > self.max_events:
                     del self.events[: len(self.events) - self.max_events]
 
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.record_event(event)
         if not self._write_event_log:
             return
         if self._event_filter == "metrics" and event.get("event") not in _METRIC_EVENTS:
@@ -267,6 +279,11 @@ class BundleStore:
         now = time.time()
         expired = [bid for bid, bundle in self._bundles.items() if bundle.expired(now)]
         for bid in expired:
+            bundle = self._bundles[bid]
+            if getattr(self, "trace", None) is not None:
+                self.record_event({"event": "bundle_expired", "bundle_id": bid, "src": bundle.src,
+                                   "dst": bundle.dst, "created_at": bundle.created_at, "ttl": bundle.ttl,
+                                   "reason": "ttl_expired"})
             self._bundles.pop(bid, None)
             self._bundle_order_ids.pop(bid, None)
             self.diagnostics["bundles_deleted"] += 1

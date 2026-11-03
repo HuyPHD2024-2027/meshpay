@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+from __future__ import annotations
+
+from dataclasses import dataclass
+
 # ---------------------------------------------------------------------------
 # Bundle store / exchange size
 # ---------------------------------------------------------------------------
@@ -38,7 +42,7 @@ DEFAULT_EXCHANGE_PORT: int = 46666
 # Discovery timing
 # ---------------------------------------------------------------------------
 
-DEFAULT_DISCOVERY_INTERVAL: float = 1.0
+DEFAULT_DISCOVERY_INTERVAL: float = 2.0
 
 # ---------------------------------------------------------------------------
 # Exchange cooldowns
@@ -51,18 +55,18 @@ DEFAULT_EMPTY_SYNC_COOLDOWN: float = 3.0
 # TCP timeouts
 # ---------------------------------------------------------------------------
 
-DEFAULT_CONNECT_TIMEOUT: float = 5.0
-DEFAULT_SOCKET_TIMEOUT: float = 15.0
+DEFAULT_CONNECT_TIMEOUT: float = 3.0
+DEFAULT_SOCKET_TIMEOUT: float = 5.0
 
 # ---------------------------------------------------------------------------
 # Backoff / concurrency
 # ---------------------------------------------------------------------------
 
-DEFAULT_MAX_BACKOFF: float = 5.0
+DEFAULT_MAX_BACKOFF: float = 20.0
 
 # Keep moderate: Mininet-WiFi + Python daemons can become CPU/GIL-bound if each
 # node opens too many simultaneous contacts.
-DEFAULT_MAX_PARALLEL_EXCHANGES: int = 3
+DEFAULT_MAX_PARALLEL_EXCHANGES: int = 4
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -75,3 +79,75 @@ DEFAULT_CONTACT_MISS_LOG_INTERVAL: float = 30.0
 # ---------------------------------------------------------------------------
 
 DEFAULT_PAYMENT_POLL_INTERVAL: float = 0.1
+
+
+def effective_timeouts(medium: str, connect: float, socket: float, backoff: float) -> tuple[float, float, float]:
+    """Existing mesh timeout clamps, shared by runtime and config resolution."""
+    if medium not in {"mesh", "adhoc"}:
+        raise ValueError("medium must be mesh or adhoc")
+    if medium == "mesh":
+        return max(float(connect), 10.0), max(float(socket), 30.0), max(float(backoff), 10.0)
+    return float(connect), float(socket), float(backoff)
+
+
+# ---------------------------------------------------------------------------
+# Named transport profiles
+# ---------------------------------------------------------------------------
+#
+# A profile is the single recorded source of router timing/concurrency for a
+# benchmark run.  ``legacy`` reproduces every pre-existing run exactly.
+# ``bounded_v1`` was introduced after the scale28 (20 clients + 8 authorities)
+# bootstrap collapsed under control-plane load: ~80k unicast discovery probes,
+# forced exchanges on every discovery reply and 15 s timeouts holding the three
+# outbound exchange slots.  It changes transport behaviour, so runs using it
+# must never be pooled with ``legacy`` runs.
+
+EXCHANGE_POLICIES = ("legacy", "bounded")
+
+
+@dataclass(frozen=True)
+class TransportProfile:
+    name: str
+    discovery_interval: float
+    connect_timeout: float
+    socket_timeout: float
+    max_backoff: float
+    max_parallel_exchanges: int
+    # ``bounded`` enables router-side B fixes: broadcast + rotating unicast
+    # discovery, backoff-respecting discovery replies/pushes, failure-aware
+    # backoff and a wall-clock deadline per outbound exchange.
+    exchange_policy: str
+    # Unicast discovery probes per round in addition to subnet broadcast.
+    # ``None`` means "every static peer" (legacy behaviour).
+    discovery_unicast_per_round: int | None
+
+
+TRANSPORT_PROFILES: dict[str, TransportProfile] = {
+    "legacy": TransportProfile(
+        name="legacy",
+        discovery_interval=DEFAULT_DISCOVERY_INTERVAL,
+        connect_timeout=DEFAULT_CONNECT_TIMEOUT,
+        socket_timeout=DEFAULT_SOCKET_TIMEOUT,
+        max_backoff=DEFAULT_MAX_BACKOFF,
+        max_parallel_exchanges=DEFAULT_MAX_PARALLEL_EXCHANGES,
+        exchange_policy="legacy",
+        discovery_unicast_per_round=None,
+    ),
+    "bounded_v1": TransportProfile(
+        name="bounded_v1",
+        discovery_interval=4.0,
+        connect_timeout=3.0,
+        socket_timeout=5.0,
+        max_backoff=30.0,
+        max_parallel_exchanges=DEFAULT_MAX_PARALLEL_EXCHANGES,
+        exchange_policy="bounded",
+        discovery_unicast_per_round=3,
+    ),
+}
+
+
+def transport_profile(name: str) -> TransportProfile:
+    try:
+        return TRANSPORT_PROFILES[name]
+    except KeyError:
+        raise ValueError(f"unknown transport profile: {name!r}") from None

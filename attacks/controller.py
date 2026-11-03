@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Sequence
 
+from attacks.lifecycle import AttackLifecycle
 from attacks.targeted_load import SyntheticLoadInjector
 from attacks.packet_loss import (
     apply_packet_loss,
@@ -27,7 +28,7 @@ from attacks.authority_isolation import (
 )
 
 
-class BenchmarkAttack:
+class BenchmarkAttack(AttackLifecycle):
     """Timed attack controller for MeshPay benchmark runs."""
 
     def __init__(
@@ -52,6 +53,9 @@ class BenchmarkAttack:
         isolation_targets: Sequence[str] | None = None,
         weight_registry=None,
         mobility_disabled: bool = False,
+        relay_policy: str = "honest",
+        relay_probability: float = 0.0,
+        relay_delay_s: float = 0.0,
     ) -> None:
         self.runtime = runtime
         self.all_nodes = list(all_nodes)
@@ -73,6 +77,9 @@ class BenchmarkAttack:
         self.isolation_targets = list(isolation_targets) if isolation_targets is not None else None
         self.weight_registry = weight_registry
         self.mobility_disabled = bool(mobility_disabled)
+        from attacks.relay_policy import RelayPolicyConfig
+        self.relay_config = RelayPolicyConfig(relay_policy, relay_probability, relay_delay_s, self.seed + 4099)
+        self._relay_active = False
 
         if self.isolation_mode not in {"cut", "loss", "range"}:
             raise ValueError("isolation mode must be one of: cut, loss, range")
@@ -91,6 +98,8 @@ class BenchmarkAttack:
             raise ValueError(f"unknown planned attack targets: {', '.join(unknown)}")
         self.targets = [node_by_name[name] for name in planned_names]
         self.target_names = [node.name for node in self.targets]
+        if self.attack_type == "relay" and (not self.targets or any(node.name.startswith("auth") for node in self.targets)):
+            raise ValueError("relay attack requires one or more user relay targets")
 
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -109,10 +118,24 @@ class BenchmarkAttack:
         self._last_isolation_reachability_sample: dict | None = None
         self._cleanup_lock = threading.RLock()
 
+    def _set_relay_active(self, active: bool) -> None:
+        config = {"policy": self.relay_config.policy, "probability": self.relay_config.probability,
+                  "delay_s": self.relay_config.delay_s, "seed": self.relay_config.seed}
+        if active:
+            self._relay_active = True
+        for node in self.targets:
+            self.runtime.set_relay_policy(node.name, config, active)
+        self._relay_active = active
+
     def metadata(self) -> dict:
         primary = self.target_plan.get("primary") or {}
         return {
             "attack": self.attack_type,
+            "relay_policy": self.relay_config.policy if self.attack_type == "relay" else None,
+            "relay_probability": self.relay_config.probability if self.attack_type == "relay" else None,
+            "relay_delay_s": self.relay_config.delay_s if self.attack_type == "relay" else None,
+            "relay_seed": self.relay_config.seed if self.attack_type == "relay" else None,
+            "relay_policy_active": self._relay_active if self.attack_type == "relay" else None,
             "loss_probability": self.loss_probability,
             "tpre": self.tpre,
             "tatk": self.tatk,
@@ -128,6 +151,8 @@ class BenchmarkAttack:
             "target_selection": (
                 (self._isolation_selection or {}).get("selection", "pending_weighted_subset")
                 if self.attack_type == "authority-isolation"
+                else primary.get("selection", "actor_aware_deterministic")
+                if self.attack_type == "relay"
                 else "all_nodes"
                 if len(self.targets) == len(self.all_nodes)
                 else "random_subset"
@@ -226,52 +251,6 @@ class BenchmarkAttack:
         }
         self._packet_loss_active = False
 
-    def start(self, started_at: float) -> None:
-        if self.attack_type == "none" or self._thread is not None:
-            return
-
-        self.write_metadata()
-        self.runtime.record_event(
-            {
-                "event": "attack_configured",
-                **self.metadata(),
-                "traffic_started_at": started_at,
-            }
-        )
-
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def cleanup(self) -> None:
-        with self._cleanup_lock:
-            self._stop.set()
-
-            if self._load_injector is not None:
-                self._load_injector.stop()
-                self._load_injector = None
-
-            if self._packet_loss_active:
-                self._cleanup_packet_loss_rules()
-
-            if self.attack_type == "authority-isolation" and self._isolation_selection is not None and self._isolation_cleanup is None:
-                self._cleanup_isolation()
-
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
-            self._thread = None
-
-        if self.attack_type != "none":
-            self.runtime.record_event(
-                {
-                    "event": "attack_cleanup",
-                    **self.metadata(),
-                }
-            )
-            self.write_metadata()
-
-    def wait(self, timeout: float | None = None) -> None:
-        if self._thread is not None:
-            self._thread.join(timeout=timeout)
 
     def _current_reachability(self, isolation_active: bool = True, phase: str | None = None) -> dict:
         if self.weight_registry is None:
@@ -456,6 +435,20 @@ class BenchmarkAttack:
             }
         )
 
+        if self.attack_type == "relay":
+            try:
+                self._set_relay_active(True)
+            except Exception as exc:
+                self.runtime.record_event({"event": "attack_failed", "error": f"relay activation: {exc}",
+                                           **self.metadata()})
+                try:
+                    self._set_relay_active(False)
+                except Exception as cleanup_exc:
+                    self.runtime.record_event({"event": "attack_cleanup_failed",
+                                               "error": f"relay cleanup: {cleanup_exc}"})
+                self.write_metadata()
+                return
+
         if self.attack_type == "authority-isolation":
             reachable_nodes = [node for node in self.all_nodes if node.name not in set(self.target_names)]
             self._connectivity_probes["during"] = probe_connectivity(reachable_nodes, self.targets)
@@ -535,6 +528,9 @@ class BenchmarkAttack:
                 }
             )
 
+        if self.attack_type == "relay" and self._relay_active:
+            self._set_relay_active(False)
+
         if self.attack_type == "authority-isolation":
             with self._cleanup_lock:
                 if self._isolation_cleanup is None:
@@ -554,12 +550,3 @@ class BenchmarkAttack:
                 self._record_reachability(isolation_active=False, phase="after")
                 self._stop.wait(min(1.0, max(post_deadline - time.time(), 0.0)))
         self.write_metadata()
-
-    def _sleep(self, duration: float) -> bool:
-        deadline = time.time() + max(duration, 0.0)
-
-        while not self._stop.is_set() and time.time() < deadline:
-            remaining = max(deadline - time.time(), 0.0)
-            time.sleep(min(remaining, 0.25))
-
-        return not self._stop.is_set()
