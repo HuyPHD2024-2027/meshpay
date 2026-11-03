@@ -1,5 +1,7 @@
 mnexec
 *.pyc
+__pycache__/
+.pytest_cache/
 *~
 *.1
 *.xcodeproj
@@ -23,8 +25,7 @@ dummy_logs/
 logs/
 figures/*/*.json
 figures/*/*.csv
-results/*/*.json
-results/*/*.csv
+/results/
 
 # Byzantine publication generated and experiment-specific trees.
 /context/byzantine/result/

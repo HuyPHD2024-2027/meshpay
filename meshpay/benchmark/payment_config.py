@@ -1,0 +1,254 @@
+"""Typed single-run payment benchmark configuration; legacy defaults preserved."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Dict
+
+from meshpay.offline.byzantine_nodes import load_byzantine_plan
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+ROUTER_FILES = {name: ROOT_DIR / 'dtn' / filename for name, filename in {
+    'epidemic': 'epidemic.py', 'spray-and-wait': 'spray_and_wait.py', 'prophet': 'prophet.py',
+}.items()}
+
+@dataclass(frozen=True)
+class MeshPayBenchmarkConfig:
+    routing: str
+    medium: str
+
+    clients: int
+    authorities: int
+    accounts_per_station: int
+    
+    payment_rate: float
+    amount: int
+    initial_balance: int
+
+    duration: float
+    warmup: float
+    settle_time: float
+    max_submit_workers: int
+
+    seed: int
+    log_dir: Path
+    clean: bool
+
+    node_range: float
+    area_width: float
+    area_height: float
+    min_velocity: float
+    max_velocity: float
+    mobility_start: float
+    no_mobility: bool
+
+    plot: bool
+    network_sample_interval: float
+
+    attack: str
+    attack_loss_probability: float
+    attack_tpre: float
+    attack_tatk: float
+    attack_tpost: float
+    attack_target_count: str
+    target_composition: str
+    target_role: str
+    attack_load_rate: float
+    load_source_composition: str
+    load_destination_composition: str
+    load_destination_count: str
+    load_destination_targets: tuple[str, ...] | None
+    isolation_mode: str
+    isolation_reachable_power: float
+    isolation_loss_probability: float
+    isolation_targets: tuple[str, ...] | None
+    keep_debug_logs: bool
+    weight_epoch_size: int
+    max_voting_power_share: float
+    byzantine_config: Path | None
+    run_fingerprint: str | None
+    relay_policy: str = "honest"
+    relay_probability: float = 0.0
+    relay_delay_s: float = 0.0
+    relay_targets: tuple[str, ...] | None = None
+    static_topology: str = "line"
+    propagation_exp: float = 3.2
+
+    def to_dict(self) -> Dict[str, Any]:
+        data = asdict(self)
+        data["log_dir"] = str(self.log_dir)
+        data["byzantine_config"] = (
+            str(self.byzantine_config) if self.byzantine_config is not None else None
+        )
+        return data
+
+    def validate(self) -> None:
+        if (not math.isfinite(self.propagation_exp)
+                or not 2.0 <= self.propagation_exp <= 6.0):
+            raise ValueError("--propagation-exp must be finite and in [2, 6]")
+        from attacks.relay_policy import RelayPolicyConfig
+        RelayPolicyConfig(self.relay_policy, self.relay_probability, self.relay_delay_s, self.seed)
+        if self.attack == "relay" and self.relay_policy == "honest":
+            raise ValueError("--attack relay requires a non-honest --relay-policy")
+        if self.attack != "relay" and self.relay_policy != "honest":
+            raise ValueError("relay policy requires --attack relay")
+        if self.relay_targets is not None:
+            # Explicit user targets serve relay attacks and the matched E3
+            # packet-loss control applied to the same node.
+            if self.attack not in {"relay", "packetloss"} or not self.relay_targets or len(set(self.relay_targets)) != len(self.relay_targets):
+                raise ValueError("--relay-targets requires a relay or packetloss attack and unique nonempty targets")
+            if any(not name or not name.startswith("sta") for name in self.relay_targets):
+                raise ValueError("--relay-targets must name user stations")
+        if self.routing not in ROUTER_FILES:
+            raise ValueError(f"unsupported routing protocol: {self.routing}")
+
+        if self.medium not in {"adhoc", "mesh"}:
+            raise ValueError("--medium must be one of: adhoc, mesh")
+        from meshpay.benchmark.scenarios import STATIC_TOPOLOGIES
+        if self.static_topology not in STATIC_TOPOLOGIES:
+            raise ValueError("unsupported --static-topology")
+        if self.static_topology == "compact_grid_25" and (
+                not self.no_mobility or self.clients != 21 or self.authorities != 4
+                or self.medium != "adhoc" or self.area_width < 120 or self.area_height < 120):
+            raise ValueError("compact_grid_25 requires static ad-hoc mode, 21 clients, 4 authorities and area >= 120 x 120 m")
+        if self.static_topology == "compact_grid_28" and (
+                not self.no_mobility or self.clients != 20 or self.authorities != 8
+                or self.medium != "adhoc" or self.area_width < 180 or self.area_height < 120):
+            raise ValueError("compact_grid_28 requires static ad-hoc mode, 20 clients, 8 authorities and area >= 180 x 120 m")
+        if self.static_topology in {"bridge_28", "redundant_bridge_28"} and (
+                not self.no_mobility or self.clients != 20 or self.authorities != 8
+                or self.medium != "adhoc" or self.area_width < 200 or self.area_height < 160):
+            raise ValueError(f"{self.static_topology} requires static ad-hoc mode, 20 clients, 8 authorities and area >= 200 x 160 m")
+        if self.static_topology in {"redundant_diamond", "redundant_diamond_close", "bridge"} and (
+                not self.no_mobility or self.clients != 3 or self.medium != "adhoc"):
+            raise ValueError(f"{self.static_topology} requires static ad-hoc mode and exactly 3 clients")
+        if self.static_topology == "range_boundary" and (
+                not self.no_mobility or self.clients != 3 or self.authorities != 4
+                or self.medium != "adhoc" or self.area_width < 160 or self.area_height < 60):
+            raise ValueError("range_boundary requires static ad-hoc mode, 3 clients, 4 authorities and area >= 160 x 60 m")
+        if self.static_topology == "sparse" and (not self.no_mobility or self.medium != "adhoc"):
+            raise ValueError("sparse requires static ad-hoc mode")
+
+        if self.clients < 1:
+            raise ValueError("--clients must be at least 2")
+
+        if self.authorities < 1:
+            raise ValueError("--authorities must be at least 1")
+
+        if self.accounts_per_station < 1:
+            raise ValueError("--accounts-per-station must be at least 1")
+
+        if self.payment_rate <= 0:
+            raise ValueError("--payment-rate must be greater than 0")
+
+        if self.amount <= 0:
+            raise ValueError("--amount must be greater than 0")
+
+        if self.initial_balance < 0:
+            raise ValueError("--initial-balance must be >= 0")
+
+        if self.duration <= 0:
+            raise ValueError("--duration must be greater than 0")
+
+        if self.warmup < 0:
+            raise ValueError("--warmup must be >= 0")
+
+        if self.settle_time < 0:
+            raise ValueError("--settle-time must be >= 0")
+
+        if self.network_sample_interval <= 0:
+            raise ValueError("--network-sample-interval must be greater than 0")
+
+        if self.max_submit_workers < 1:
+            raise ValueError("--max-submit-workers must be >= 1")
+
+        if self.weight_epoch_size < 1:
+            raise ValueError("--weight-epoch-size must be at least 1")
+
+        if not 0.0 < self.max_voting_power_share <= 1.0:
+            raise ValueError("--max-voting-power-share must be in (0, 1]")
+
+        # Parse now so malformed Byzantine configuration fails before Mininet.
+        load_byzantine_plan(self.byzantine_config)
+
+        if self.node_range <= 0:
+            raise ValueError("--node-range must be greater than 0")
+
+        for name in ("node_range", "area_width", "area_height", "min_velocity", "max_velocity", "mobility_start"):
+            if not math.isfinite(getattr(self, name)):
+                raise ValueError(f"--{name.replace('_', '-')} must be finite")
+
+        if self.area_width <= 0:
+            raise ValueError("--area-width must be greater than 0")
+
+        if self.area_height <= 0:
+            raise ValueError("--area-height must be greater than 0")
+
+        if self.min_velocity <= 0:
+            raise ValueError("--min-velocity must be greater than 0")
+
+        if self.max_velocity < self.min_velocity:
+            raise ValueError("--max-velocity must be >= --min-velocity")
+
+        if self.mobility_start < 0:
+            raise ValueError("--mobility-start must be >= 0")
+
+        if self.attack not in {"none", "packetloss", "load", "packetloss-load", "authority-isolation", "relay"}:
+            raise ValueError("--attack must be one of: none, packetloss, load, packetloss-load, authority-isolation")
+
+        if not 0.0 <= self.attack_loss_probability <= 1.0:
+            raise ValueError("--attack-loss-probability must be between 0.0 and 1.0")
+
+        if self.attack_tpre < 0:
+            raise ValueError("--attack-tpre must be >= 0")
+
+        if self.attack_tatk < 0:
+            raise ValueError("--attack-tatk must be >= 0")
+
+        if self.attack_tpost < 0:
+            raise ValueError("--attack-tpost must be >= 0")
+
+        if self.attack != "none" and self.attack_tatk <= 0:
+            raise ValueError("--attack-tatk must be greater than 0 when attack is enabled")
+
+        if self.attack != "none" and (
+            self.attack_tpre + self.attack_tatk + self.attack_tpost
+        ) > self.duration:
+            raise ValueError(
+                "--duration must be at least --attack-tpre + --attack-tatk + --attack-tpost"
+            )
+
+        if self.attack_load_rate < 0:
+            raise ValueError("--attack-load-rate must be >= 0")
+
+        if self.target_composition not in {"honest", "byzantine", "mixed"}:
+            raise ValueError("--target-composition must be honest, byzantine, or mixed")
+        if self.target_role not in {"user", "authority", "both"}:
+            raise ValueError("--target-role must be user, authority, or both")
+        for value, option in (
+            (self.load_source_composition, "--load-source-composition"),
+            (self.load_destination_composition, "--load-destination-composition"),
+        ):
+            if value not in {"honest", "byzantine", "mixed"}:
+                raise ValueError(f"{option} must be honest, byzantine, or mixed")
+
+        if self.isolation_mode not in {"cut", "loss", "range"}:
+            raise ValueError("--isolation-mode must be one of: cut, loss, range")
+        if not 0.0 <= self.isolation_reachable_power <= 1.0:
+            raise ValueError("--isolation-reachable-power must be between 0.0 and 1.0")
+        if not 0.0 <= self.isolation_loss_probability <= 1.0:
+            raise ValueError("--isolation-loss-probability must be between 0.0 and 1.0")
+        if self.attack == "authority-isolation" and self.isolation_mode == "range" and not self.no_mobility:
+            raise ValueError("--isolation-mode range requires --no-mobility")
+
+        attack_target_count = str(self.attack_target_count).strip().lower()
+        if attack_target_count not in {"auto", "all"}:
+            try:
+                target_count = int(self.attack_target_count)
+            except ValueError as exc:
+                raise ValueError("--attack-target-count must be auto, all, or a non-negative integer") from exc
+
+            if target_count < 0:
+                raise ValueError("--attack-target-count must be auto, all, or a non-negative integer")

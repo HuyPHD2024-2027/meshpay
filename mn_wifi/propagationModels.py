@@ -9,7 +9,7 @@
                 Two-Ray-Ground Propagation Model"""
 
 import math
-from random import gauss
+from random import Random, gauss
 from time import sleep
 
 
@@ -301,6 +301,9 @@ class SetSignalRange(object):
 
 class GetPowerGivenRange(object):
     "Get tx power when the signal range is set"
+    # Benchmarks may set this to make the inverse shadowing draw repeatable
+    # per interface. None preserves the Mininet-WiFi default behavior.
+    shadowing_seed = None
         
 
     def __init__(self, intf):
@@ -395,7 +398,10 @@ class GetPowerGivenRange(object):
         dist = intf.range
         gain = intf.antennaGain
         variance = ppm.variance
-        gRandom = round(gauss(mean, variance), 2)
+        if self.shadowing_seed is None:
+            gRandom = round(gauss(mean, variance), 2)
+        else:
+            gRandom = round(Random(f"meshpay-radio:{self.shadowing_seed}:{intf.name}").gauss(mean, variance), 2)
         ppm.gRandom = gRandom
 
         if wmediumd_mode == 3:

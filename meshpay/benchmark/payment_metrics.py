@@ -9,25 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 
-def load_jsonl(path: Path) -> List[Dict[str, Any]]:
-    if not path.exists():
-        return []
-
-    records: List[Dict[str, Any]] = []
-
-    with path.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-
-            if not line:
-                continue
-
-            try:
-                records.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
-
-    return records
+from meshpay.benchmark.log_io import load_jsonl
 
 
 def percentile(values: List[float], p: float) -> Optional[float]:

@@ -90,6 +90,9 @@ class Client(Station):
         self.signed_transfer_orders: Dict[str, Dict[str, SignedTransferOrder]] = {}
 
         self.confirmation_orders: Dict[str, ConfirmationOrder] = {}
+        # A payer can create a certificate for another account on this same
+        # station. Creation and recipient credit are distinct transitions.
+        self.accepted_confirmation_ids: set[str] = set()
         self.signed_transfer_decisions: Dict[tuple[str, str], Dict[str, object]] = {}
 
     def _after_transfer_created(self, order: TransferOrder) -> TransferOrder:
@@ -282,7 +285,11 @@ class Client(Station):
             if order.recipient not in self.accounts:
                 return False
 
-            if order_id in self.confirmation_orders:
+            if order_id in self.accepted_confirmation_ids:
+                return False
+
+            existing = self.confirmation_orders.get(order_id)
+            if existing is not None and existing.transfer_order != order:
                 return False
 
             snapshot = self.weight_registry.snapshot_for_epoch(confirmation.quorum_epoch)
@@ -308,6 +315,7 @@ class Client(Station):
             wallet.credit(order.amount)
 
             self.confirmation_orders[order_id] = confirmation
+            self.accepted_confirmation_ids.add(order_id)
 
             return True
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import threading
+import shlex
+import subprocess
 from typing import Any
 
 # Mininet Node.cmd()/sendCmd() is not thread-safe.  If two Python threads call
@@ -42,7 +44,21 @@ def node_cmd_lock(node: Any) -> threading.RLock:
             return existing
 
 
-def safe_node_cmd(node: Any, cmd: str) -> str:
+def safe_node_cmd(node: Any, cmd: str, *, timeout: float | None = None) -> str:
     """Run ``node.cmd(cmd)`` under the node's shared command lock."""
     with node_cmd_lock(node):
+        if timeout is not None:
+            # Query the namespace without blocking Mininet's shared interactive
+            # shell. No shell expansion, and only this child can be killed.
+            proc = node.popen(shlex.split(cmd), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate(timeout=1)
+                raise
+            if proc.returncode:
+                raise subprocess.CalledProcessError(proc.returncode, cmd, stdout, stderr)
+            return stdout
         return node.cmd(cmd)

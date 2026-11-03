@@ -178,7 +178,7 @@ class WStarter(object):
     def start(self, **kwargs):
         """Start the wmediumd daemon"""
 
-        parameters = ['-l', '0', '-s']
+        parameters = ['-l', str(kwargs.get('log_level', 0)), '-s']
         kwargs['parameters'] = parameters
 
         if wmediumd_mode.mode == 4:
@@ -318,7 +318,7 @@ class WStarter(object):
             if wmediumd_mode.mode is w_cst.SNR_MODE \
                     or wmediumd_mode.mode is w_cst.INTERFERENCE_MODE:
                 cmdline.append("-x")
-                per_data_file = \
+                per_data_file = kwargs.get('per_data_file') or \
                     pkg_resources.resource_filename(
                         'mn_wifi', 'data/signal_table_ieee80211')
                 cmdline.append(per_data_file)

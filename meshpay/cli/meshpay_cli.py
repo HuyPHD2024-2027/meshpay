@@ -69,7 +69,20 @@ class MeshPayRuntime:
         payment_poll_interval: float = dtn_config.DEFAULT_PAYMENT_POLL_INTERVAL,
         medium: str = "mesh",
         bundle_ttl: float = 900.0,
+        trace_dir: str | Path | None = None,
+        trace_seed: int = 0,
+        trace_scenario_id: str = "preflight",
+        trace_sample_interval: float = 1.0,
+        trace_kernel_radio: bool = False,
+        trace_directed_probes: bool = False,
+        trace_radio_frames: bool = False,
     ) -> None:
+        if trace_kernel_radio and trace_dir is None:
+            raise ValueError("kernel radio observations require a trace directory")
+        if trace_directed_probes and (trace_dir is None or medium != "adhoc"):
+            raise ValueError("directed probes require ad-hoc mode and a trace directory")
+        if trace_radio_frames and trace_dir is None:
+            raise ValueError("radio frame capture requires a trace directory")
         self.net = net
         self.clients = list(clients)
         self.authorities = list(authorities)
@@ -149,6 +162,35 @@ class MeshPayRuntime:
             if registry is not None else None
         )
 
+        self.trace = None
+        if trace_dir is not None:
+            from meshpay.benchmark.protocol_trace import ProtocolTrace
+            roles = {node.name: "user" for node in self.clients}
+            roles.update({node.name: "authority" for node in self.authorities})
+            self.trace = ProtocolTrace(Path(trace_dir), scenario_id=trace_scenario_id,
+                                       seed=trace_seed, roles=roles,
+                                       byzantine_authorities=[node.name for node in self.authorities
+                                                              if bool(getattr(node, "is_byzantine", False))])
+        self.trace_state_collector = None
+        self.trace_directed_probe_collector = None
+        self.trace_radio_frame_collector = None
+        if self.trace is not None:
+            from meshpay.benchmark.state_trace import NodeStateCollector
+            self.trace_state_collector = NodeStateCollector(self.nodes, Path(trace_dir), seed=trace_seed,
+                                                          scenario_id=trace_scenario_id, roles=self.trace.roles,
+                                                          interval=trace_sample_interval,
+                                                          kernel_radio=trace_kernel_radio)
+            if trace_directed_probes:
+                from meshpay.benchmark.directed_probe import DirectedProbeCollector
+                self.trace_directed_probe_collector = DirectedProbeCollector(
+                    self.nodes, Path(trace_dir), seed=trace_seed,
+                    scenario_id=trace_scenario_id, roles=self.trace.roles)
+            if trace_radio_frames:
+                from meshpay.benchmark.frame_capture import RadioFrameCapture
+                self.trace_radio_frame_collector = RadioFrameCapture(self.nodes, Path(trace_dir))
+        self.trace_seed = trace_seed
+        self.trace_scenario_id = trace_scenario_id
+
     def start(self) -> None:
         self.started_at = time.time()
         self.running = True
@@ -158,6 +200,15 @@ class MeshPayRuntime:
         self.ensure_payment_log()
         self.start_delivery_listener()
         self.start_dtn_routers()
+        frame_capture = getattr(self, "trace_radio_frame_collector", None)
+        if frame_capture is not None:
+            frame_capture.start()
+        trace_state = getattr(self, "trace_state_collector", None)
+        if trace_state is not None:
+            trace_state.start()
+        directed_probes = getattr(self, "trace_directed_probe_collector", None)
+        if directed_probes is not None:
+            directed_probes.start()
         time.sleep(2)
 
     def configure_byzantine_phase_schedule(
@@ -174,6 +225,9 @@ class MeshPayRuntime:
             "tpre": float(tpre),
             "tatk": float(tatk),
         }
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.configure_schedule(started_at=started_at, attack=attack, tpre=tpre, tatk=tatk)
 
     def current_byzantine_phase(self, fallback: str = "unknown") -> str:
         schedule = self._byzantine_phase_schedule
@@ -192,10 +246,34 @@ class MeshPayRuntime:
         self.flush_payload_batches()
         self._close_control_connections()
         self.running = False
+        trace_state = getattr(self, "trace_state_collector", None)
+        trace_failure = None
+        directed_probes = getattr(self, "trace_directed_probe_collector", None)
+        if directed_probes is not None:
+            try:
+                directed_probes.stop()
+            except Exception as exc:
+                trace_failure = exc
+        frame_capture = getattr(self, "trace_radio_frame_collector", None)
+        if frame_capture is not None:
+            try:
+                frame_capture.stop()
+            except Exception as exc:
+                trace_failure = exc
+        if trace_state is not None:
+            try:
+                trace_state.stop()
+            except Exception as exc:
+                trace_failure = exc
         self.flush_payment_log()
         self.stop_delivery_listener()
         self.stop_dtn_routers()
         self.cleanup_ipc_sockets()
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.emit({"event": "runtime_stopped", "delivery_handlers_joined": False})
+        if trace_failure is not None:
+            raise RuntimeError(f"trace collector failed: {trace_failure}") from trace_failure
 
     def _make_socket_dir(self) -> Path:
         """Return a short filesystem path for Unix-domain IPC sockets.
@@ -395,10 +473,20 @@ class MeshPayRuntime:
 
             env_prefix = self.shell_env_prefix(self.dtn_env())
 
+            trace_args = ""
+            trace = getattr(self, "trace", None)
+            if trace is not None:
+                trace_file = trace.directory / f"router-{node.name}.jsonl"
+                role = trace.roles[node.name]
+                trace_args = (f"--trace-file {shlex.quote(str(trace_file))} "
+                              f"--trace-seed {self.trace_seed} --trace-scenario {shlex.quote(self.trace_scenario_id)} "
+                              f"--trace-role {shlex.quote(role)} ")
+
             cmd = (
                 f"{env_prefix} "
                 f"python3 {shlex.quote(str(self.router_file))} "
                 f"--node {shlex.quote(node.name)} "
+                f"{trace_args}"
                 f"--store {shlex.quote(str(store))} "
                 f"--control-socket {shlex.quote(str(self.control_socket_for(node.name)))} "
                 f"--delivery-socket {shlex.quote(str(self.delivery_socket))} "
@@ -417,6 +505,12 @@ class MeshPayRuntime:
 
             proc = node.popen(cmd, shell=True)
             self.processes.append((node, proc))
+
+    def set_relay_policy(self, node_name: str, config: dict, active: bool) -> None:
+        response = self._send_control_message(node_name, {
+            "type": "relay_policy_update", "config": config, "active": active})
+        if response.get("type") != "relay_policy_ack" or response.get("active") is not active:
+            raise RuntimeError(f"relay policy update rejected by {node_name}: {response}")
 
     def stop_dtn_routers(self) -> None:
         info("*** Stopping MeshPay DTN daemons\n")
@@ -540,6 +634,11 @@ class MeshPayRuntime:
                         continue
                     hops = event.get("hops", [])
                     latency_ms = event.get("latency_ms")
+                    trace = getattr(self, "trace", None)
+                    if trace is not None:
+                        trace.emit({"event": "bundle_application_delivery", "bundle_id": event.get("bundle_id"),
+                                    "src": event.get("src"), "dst": event.get("dst"), "payload": payload,
+                                    "hops": hops, "bundle_latency_ms": latency_ms}, node.name)
                     self.handle_payment_payload(node, payload, hops=hops, bundle_latency_ms=latency_ms)
         except Exception as exc:
             self.record_event({"event": "delivery_handler_error", "error": f"{type(exc).__name__}: {exc!r}"})
@@ -621,6 +720,10 @@ class MeshPayRuntime:
                         "sequence_number": order.sequence_number,
                     }
                 )
+
+            trace = getattr(self, "trace", None)
+            if trace is not None and attempt.count_as_payment:
+                trace.protocol("payment_created", src, order)
 
             payload = DTNAdapter.to_payload(order)
             payload["_meshpay_phase"] = byzantine_phase
@@ -778,6 +881,10 @@ class MeshPayRuntime:
         if not response.get("stored") and response.get("error"):
             raise RuntimeError(f"DTN inject failed on {src_name}: {response.get('error')}")
 
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.injection(bundle, stored=bool(response.get("stored")))
+
         sender = None
         recipient = None
         amount = None
@@ -854,6 +961,10 @@ class MeshPayRuntime:
             raise RuntimeError(f"invalid DTN batch inject response from {src_name}: {response!r}")
         if not response.get("stored") and response.get("error"):
             raise RuntimeError(f"DTN batch inject failed on {src_name}: {response.get('error')}")
+
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.injection(bundle, stored=bool(response.get("stored")))
 
         self.record_event(
             {
@@ -1196,7 +1307,19 @@ class MeshPayRuntime:
         if isinstance(obj, ConfirmationOrder):
             accepted_before = order_id in getattr(node, "confirmation_orders", {})
 
+        trace = getattr(self, "trace", None)
+        if trace is not None and isinstance(obj, TransferOrder):
+            trace.protocol("transfer_order_delivered_to_authority", node, obj, hops=hops)
+
+        approval_received_at = time.time() if trace is not None else None
         outgoing_objects = node.on_payment_object(obj)
+        if trace is not None and isinstance(obj, SignedTransferOrder):
+            lookup = getattr(node, "signed_transfer_decision_for", None)
+            decision = lookup(order_id, str(obj.authority_vote.authority)) if callable(lookup) else None
+            trace.protocol("signed_transfer_order_delivered_to_collector", node, obj,
+                           accepted_by_collector=bool(decision and decision.get("accepted")),
+                           observed_at=approval_received_at, hops=hops)
+
 
         if isinstance(obj, TransferOrder):
             sender_host = account_host(obj.sender)
@@ -1298,6 +1421,10 @@ class MeshPayRuntime:
 
     def route_outgoing_object(self, src_node, obj) -> None:
         payload = DTNAdapter.to_payload(obj)
+        trace = getattr(self, "trace", None)
+        if trace is not None and isinstance(obj, (SignedTransferOrder, ConfirmationOrder)):
+            trace.protocol("authority_signed_transfer" if isinstance(obj, SignedTransferOrder)
+                           else "confirmation_created", src_node, obj)
 
         if isinstance(obj, SignedTransferOrder):
             order = obj.transfer_order
@@ -1349,6 +1476,20 @@ class MeshPayRuntime:
                     "quorum_epoch": obj.quorum_epoch,
                 }
             )
+
+            # The recipient may be a different logical account on this same
+            # physical station. No DTN hop is needed, but recipient credit and
+            # the acceptance event are still required after verification.
+            if recipient_host == src_node.name and src_node.handle_confirmation(obj):
+                self.record_event({
+                    "event": "payment_accepted",
+                    "node": src_node.name,
+                    "recipient_account": order.recipient,
+                    "order_id": str(order.order_id),
+                    "sender": order.sender,
+                    "recipient": order.recipient,
+                    "amount": order.amount,
+                })
 
             # Collect unique destinations, skipping the source node
             # (it already has the confirmation in its store).
@@ -1406,6 +1547,9 @@ class MeshPayRuntime:
         """
         event = dict(event)
         event.setdefault("time", time.time())
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.legacy(event)
 
         with self._log_lock:
             self._payment_events.append(event)
