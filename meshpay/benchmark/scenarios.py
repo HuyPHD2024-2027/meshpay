@@ -9,6 +9,7 @@ from mn_wifi.wmediumdConnector import interference
 from mn_wifi.propagationModels import GetPowerGivenRange
 from mn_wifi.net import Mininet_wifi
 from meshpay.benchmark.payment_config import MeshPayBenchmarkConfig
+from meshpay.benchmark.wifi6_emulation import apply_wifi6_station_calibration
 from meshpay.offline.nodes.client import Client
 from meshpay.offline.nodes.authority import Authority
 from meshpay.offline.byzantine_nodes import ByzantineClient, ByzantineAuthority
@@ -99,10 +100,14 @@ def station_params(
     ip: str,
     config: MeshPayBenchmarkConfig,
 ) -> dict:
-    params = {
+    params: dict[str, Any] = {
         "ip": ip,
         "range": config.node_range,
     }
+    wifi_mode = getattr(config, "wifi_mode", "g")
+    if wifi_mode != "g":
+        params["mode"] = wifi_mode
+        params["channel"] = getattr(config, "channel", 5)
 
     if config.no_mobility:
         # Existing line remains the default. Other presets add a second
@@ -241,7 +246,15 @@ def create_meshpay_nodes(
 
     return clients, authorities
 
-def add_wireless_links(net: Mininet_wifi, nodes, medium: str) -> None:
+def add_wireless_links(
+    net: Mininet_wifi,
+    nodes,
+    medium: str,
+    wifi_mode: str = "g",
+    channel: int = 5,
+    bw_mhz: int = 20,
+) -> None:
+    ht_cap = "HT40+" if (wifi_mode == "g" or bw_mhz >= 40) else "HT20"
     for node in nodes:
         intf = f"{node.name}-wlan0"
 
@@ -251,20 +264,26 @@ def add_wireless_links(net: Mininet_wifi, nodes, medium: str) -> None:
                 cls=adhoc,
                 intf=intf,
                 ssid="meshpayOfflineBench",
-                mode="g",
-                channel=5,
-                ht_cap="HT40+",
+                mode=wifi_mode,
+                channel=channel,
+                ht_cap=ht_cap,
             )
 
         elif medium == "mesh":
-            net.addLink(
-                node,
-                cls=mesh,
-                intf=intf,
-                ssid="meshpayOfflineBenchMesh",
-                channel=5,
-                ht_cap="HT40+",
-            )
+            mesh_kwargs: dict[str, Any] = {
+                "cls": mesh,
+                "intf": intf,
+                "ssid": "meshpayOfflineBenchMesh",
+                "mode": wifi_mode,
+                "channel": channel,
+                "ht_cap": ht_cap,
+            }
+            if wifi_mode != "g":
+                wintfs = getattr(node, "wintfs", None)
+                txp = getattr(wintfs.get(0), "txpower", None) if isinstance(wintfs, dict) else None
+                if txp:
+                    mesh_kwargs["txpower"] = txp
+            net.addLink(node, **mesh_kwargs)
 
 def configure_mobility(
     net: Mininet_wifi,
