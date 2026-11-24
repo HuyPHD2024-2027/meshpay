@@ -1,655 +1,258 @@
-# MeshPay: Resilient Offline Payment with Wireless Mesh Network
+# MeshPay: Opportunistic Wireless Payments on Mininet-WiFi
 
-MeshPay is a research prototype for resilient offline payments over wireless mesh and opportunistic networks. It combines Mininet-WiFi, DTN/Epidemic Routing, and a FastPay-style authority-quorum payment protocol to study how digital payments can continue when Internet connectivity is unavailable or intermittent.
+MeshPay is an emulation testbed for studying **conditional liveness** of offline, authority-quorum digital payments over disrupted **opportunistic wireless networks (OppNets)**. It combines **Mininet-WiFi** (`wmediumd` physical-layer interference + mobility), a modular **DTN store-carry-forward layer**, and a **FastPay-style Byzantine-resilient payment protocol**.
 
-The current implementation focuses on emulation, protocol behavior, and performance evaluation. It supports interactive offline payment demos, store-carry-forward bundle forwarding, authority signatures, quorum-based confirmation, and benchmark workloads with many virtual accounts per physical wireless station.
-
----
-
-## Research Context
-
-This repository accompanies the work:
-
-**MeshPay: Resilient Offline Payment with Wireless Mesh Network**
-Quang Huy Do, Sara Tucci-Piergiovanni, Justice Owusu Agyemang, Sami Souihi
-WCNC 2026
-
-MeshPay studies offline digital payment execution in disrupted or infrastructure-less environments. Instead of assuming permanent Internet access, payments are propagated through nearby wireless devices using a delay-tolerant mesh network. Authorities validate and sign transfer orders, while clients collect quorum signatures and issue confirmation orders.
+> **Scope of this repository:** Run and extend Mininet-WiFi liveness emulations across **transaction rate**, **mobility**, **node density**, **relay/contact capacity**, and **Byzantine nodes**, and regenerate publication figures directly from measured emulation traces.
 
 ---
 
-## Current Features
+## 1. OppNet Implementation on Mininet-WiFi
 
-* Wireless offline-payment simulation using Mininet-WiFi.
-* DTN/Epidemic Routing daemon for store-carry-forward bundle exchange.
-* Interactive MeshPay CLI for manual payment experiments.
-* FastPay-style payment flow:
+The OppNet substrate provides payload-agnostic delay-tolerant bundle forwarding across intermittent IEEE 802.11 links without relying on end-to-end Internet connectivity.
 
-  * `TransferOrder`
-  * `SignedTransferOrder`
-  * `ConfirmationOrder`
-* Performance-weighted authority committee with strict `>2/3` quorum confirmation.
-* Client and authority nodes implemented as Mininet-WiFi `Station` subclasses.
-* Support for physical station accounts and virtual logical accounts.
-* Direct `BundleStore` injection for high-volume benchmarks.
-* File-offset log reading for scalable performance collection.
-* Benchmark support for:
+### OppNet Architecture Overview
 
-  * payment throughput
-  * TX/RX payload throughput
-  * accepted transactions per second
-  * quorum latency
-  * end-to-end acceptance latency
-* Wireless modes:
+```mermaid
+flowchart TB
+    subgraph App["Application / CLI / Benchmark Layer"]
+        OppCLI["OppNetCLI / Benchmark / MeshPayRuntime"]
+    end
 
-  * IEEE 802.11 ad hoc
-  * IEEE 802.11s mesh
-* Mobility support through Mininet-WiFi RandomDirection mobility.
+    subgraph NS1["Mininet-WiFi Station Namespace (sta_i)"]
+        RouterA["DTNRouter Daemon (dtn/router.py)"]
+        PolicyA["Routing Policy: Epidemic / Spray-and-Wait / PRoPHET"]
+        StoreA["BundleStore (dtn/store.py: deduplication + max_bundles/max_bytes)"]
+        FaultA["Optional RelayFaultPolicy (attacks/relay_policy.py)"]
+        TraceA["Router Trace (dtn/tracing.py)"]
+        RouterA --- PolicyA
+        RouterA --- StoreA
+        RouterA --- FaultA
+        RouterA --- TraceA
+    end
 
----
+    subgraph NS2["Peer Station Namespace (sta_j)"]
+        RouterB["Peer DTNRouter Daemon + BundleStore"]
+    end
 
-## Repository Structure
+    subgraph Radio["Mininet-WiFi Wireless Channel (mn_wifi/)"]
+        Channel["mac80211_hwsim + wmediumd (path loss, interference, mobility)"]
+    end
 
-```text
-meshpay/
-├── dtn/
-│   ├── epidemic.py              # DTN/Epidemic Routing daemon
-│   ├── bundle.py                # Bundle data model
-│   └── store.py                 # BundleStore persistence
-│
-├── examples/
-│   ├── oppnet.py                # Generic opportunistic-network demo
-│   └── meshpay_offline.py       # Interactive MeshPay payment demo
-│
-├── benchmarks/
-│   ├── oppnet_benchmark.py      # Generic DTN benchmark
-│   └── meshpay_offline_benchmark.py
-│
-├── meshpay/
-│   ├── cli/
-│   │   ├── oppnet_cli.py
-│   │   └── meshpay_cli.py       # Interactive MeshPay CLI
-│   │
-│   ├── offline/
-│   │   ├── crypto.py            # Deterministic prototype signing
-│   │   ├── dtn_adapter.py       # Payment object ↔ DTN payload bridge
-│   │   ├── quorum.py            # Quorum threshold logic
-│   │   ├── virtual_accounts.py  # Virtual logical account helpers
-│   │   ├── wallet.py            # Client wallet state
-│   │   └── nodes/
-│   │       ├── client.py        # MeshPay Client Station
-│   │       └── authority.py     # MeshPay Authority Station
-│   │
-│   ├── benchmark/
-│   │   ├── metrics.py
-│   │   ├── payment_metrics.py
-│   │   ├── report.py
-│   │   └── traffic.py
-│   │
-│   └── types/
-│       ├── common.py
-│       ├── state.py
-│       └── transaction.py
-│
-└── logs/
-    ├── examples/
-    └── benchmarks/
+    OppCLI -->|"Unix control socket (inject bundle / update policy)"| RouterA
+    RouterA -->|"Unix delivery socket (when bundle.dst == local_node)"| OppCLI
+    RouterA <-->|"UDP :45555 (adhoc discover/peer) or iw dump (mesh)"| Channel
+    RouterA <-->|"TCP :46666 (opening_summary + bundle_batch)"| Channel
+    Channel <-->|"802.11 ad-hoc / 802.11s mesh"| RouterB
 ```
 
----
-
-## Prerequisites
-
-Recommended environment:
-
-* Ubuntu 20.04 LTS or later
-* Linux kernel 5.x or later
-* Python 3.8+
-* Root privileges for network namespaces
-* Mininet-WiFi
-* `wmediumd` support for wireless interference simulation
-
-Install Mininet-WiFi:
-
-```bash
-git clone https://github.com/intrig-unicamp/mininet-wifi.git
-cd mininet-wifi
-sudo util/install.sh -Wln
-```
-
-Clean Mininet before each run if needed:
-
-```bash
-sudo mn -c
-sudo pkill -f epidemic.py || true
-```
+Each Mininet-WiFi station runs one independent `DTNRouter` process inside its Linux network namespace. Applications inject and receive opaque `Bundle` objects over local Unix domain sockets (`control_socket` and `delivery_socket`), while neighbor discovery (`UDP :45555` or `iw` mesh tables) and anti-entropy summary-vector synchronization (`TCP :46666`) exchange bundles during physical contact windows; transit relays never inspect payment semantics and only deliver upward when `bundle.dst` matches the local node. See [`dtn/README.md`](dtn/README.md) for bundle storage, convergence framing, and routing policy details.
 
 ---
 
-## Installation
+## 2. MeshPay Protocol & Liveness Emulation Stack
 
-Clone this repository:
+Built atop the OppNet layer, MeshPay executes FastPay-style offline payments across mobile client stations and an authority committee.
+
+### MeshPay Architecture Overview
+
+```mermaid
+flowchart TB
+    subgraph Control["Control & Campaign Plane"]
+        Suite["run_btvn_liveness_suite.py / meshpay_benchmark.py"]
+        Topo["Scenarios & Mobility (meshpay/benchmark/scenarios.py)"]
+        Atk["Attack Controller & Byzantine Plans (attacks/, byzantine_nodes/)"]
+        Suite --> Topo
+        Suite --> Atk
+    end
+
+    subgraph Runtime["MeshPay Protocol Plane (meshpay/cli/meshpay_cli.py)"]
+        RT["MeshPayRuntime"]
+        Clients["Client / ByzantineClient (staX + virtual staX/uNNNNN)"]
+        Auths["Authority / ByzantineAuthority"]
+        Quorum["WeightRegistry (>2/3 Epoch Quorum) & ByzantineSafetyOracle"]
+        Adapter["DTNAdapter (meshpay/offline/dtn_adapter.py)"]
+        RT --- Clients
+        RT --- Auths
+        RT --- Quorum
+        RT --- Adapter
+    end
+
+    subgraph OppNet["OppNet Transport Plane (dtn/ + mn_wifi/)"]
+        DTN["Per-Station DTNRouter Daemons over Mininet-WiFi + wmediumd"]
+    end
+
+    subgraph Telemetry["Telemetry & Plotting Plane"]
+        Traces["ProtocolTrace (traces/payments.jsonl) & NodeStateCollector"]
+        Metrics["btvn_metrics.json (meshpay/benchmark/payment_metrics.py)"]
+        Plots["plot_btvn_liveness_line_figures.py -> L1a..L6"]
+        Traces --> Metrics --> Plots
+    end
+
+    Topo --> RT
+    Atk --> RT
+    Adapter <-->|"Unix IPC sockets (TransferOrder / SignedTransferOrder / ConfirmationOrder)"| DTN
+    RT --> Traces
+```
+
+### Payment Protocol Flow
+
+```mermaid
+sequenceDiagram
+    participant S as Sender Client
+    participant R as OppNet DTN Relays
+    participant A as Authorities
+    participant D as Recipient Client
+
+    S->>R: TransferOrder (signed by sender)
+    R-->>A: Opportunistic multi-hop delivery
+    A->>A: Verify balance, sequence, & epoch; sign vote
+    A-->>R: SignedTransferOrder (epoch weight w_a)
+    R-->>S: Return votes until > 2/3 W_e collected
+    S->>R: ConfirmationOrder (quorum certificate)
+    R-->>D: Recipient verifies certificate & accepts payment
+    R-->>A: Authorities finalize off-chain account state
+```
+
+1. Sender creates a signed `TransferOrder` and injects it into its local DTN router targeting authorities.
+2. Authorities validate balances/sequences and return `SignedTransferOrder` votes carrying an epoch-scoped weight.
+3. Sender collects valid votes exceeding **> 2/3 of total committee weight** and creates a `ConfirmationOrder`.
+4. `ConfirmationOrder` propagates to the recipient (acceptance) and authorities (state finalization).
+
+### Repository Map
+
+| Folder | Role | Documentation / Highlights |
+| :--- | :--- | :--- |
+| **[`dtn/`](dtn/)** | DTN bundles, finite buffers, TCP sync, Epidemic / Spray-and-Wait / PRoPHET routers | [`dtn/README.md`](dtn/README.md) |
+| **[`meshpay/`](meshpay/)** | Payment types, weighted `> 2/3` quorum, Byzantine nodes, Wi-Fi 6 & benchmark harness, CLIs | [`meshpay/README.md`](meshpay/README.md) |
+| **[`attacks/`](attacks/)** | Relay fault policies, attack controller, authority isolation / loss / load sweeps | [`attacks/README.md`](attacks/README.md) |
+| **[`experiments/`](experiments/)** | Multi-seed BTVN liveness campaign suite (`M`, `C`, `B`, `X`, `S`) | [`experiments/README.md`](experiments/README.md) |
+| **[`analysis/`](analysis/)** | Analytical 802.11ax airtime + Bianchi contention model (`wifi6_airtime.py`) | [`analysis/README.md`](analysis/README.md) |
+| **[`scripts/`](scripts/)** | Wi-Fi 6 calibration and `L1a`–`L6` figure generation scripts | [`scripts/README.md`](scripts/README.md) |
+| **[`mn_wifi/`](mn_wifi/)** | Mininet-WiFi `wmediumd` interference, mobility, and 802.11ax (`ax2`/`ax5`/`ax`) range/rate support | [`mn_wifi/devices.py`](mn_wifi/devices.py) |
+| **[`examples/`](examples/)** | Interactive & automated OppNet / MeshPay entry points | [`examples/oppnet.py`](examples/oppnet.py), [`examples/meshpay.py`](examples/meshpay.py), [`examples/meshpay_benchmark.py`](examples/meshpay_benchmark.py) |
+| **[`docs/`](docs/)**, **[`figures/`](figures/)**, **[`tests/`](tests/)** | Evaluation analysis, generated PDF/PNG plots, and unit/regression suite | [`docs/BTVN_FIGURES_REVIEW_AND_ANALYSIS.md`](docs/BTVN_FIGURES_REVIEW_AND_ANALYSIS.md), [`figures/btvn_liveness/`](figures/btvn_liveness/), [`tests/`](tests/) |
+
+---
+
+## 3. Quick Setup
+
+**Prerequisites:** Ubuntu 20.04+ (Linux namespaces), Python 3.10+, root (`sudo`) for Mininet-WiFi runs, and [Mininet-WiFi](https://github.com/intrig-unicamp/mininet-wifi) with `wmediumd`.
 
 ```bash
 git clone https://github.com/HuyPHD2024-2027/meshpay.git
 cd meshpay
-```
-
-Make sure Python can import the local package:
-
-```bash
 export PYTHONPATH=$PWD
 ```
 
-Check imports:
+Verify the environment without root using the unit test suite:
 
 ```bash
-python3 -c "from meshpay.types.transaction import TransferOrder; print('transaction ok')"
-python3 -c "from meshpay.offline.nodes.client import Client; print('client ok')"
-python3 -c "from meshpay.offline.nodes.authority import Authority; print('authority ok')"
+PYTHONPATH=. pytest tests/ -q
 ```
 
 ---
 
-## Interactive MeshPay Demo
+## 4. Running Experiments & Generating Figures
 
-Run a small offline payment demo:
+### Step 1 (Optional): Quick Interactive Demo
+
+Try OppNet bundle forwarding or MeshPay offline payments manually in the Mininet-WiFi CLI:
 
 ```bash
-sudo python3 examples/meshpay.py \
-  --routing epidemic \
-  --medium adhoc \
-  --clients 3 \
-  --authorities 4 \
-  --accounts-per-station 5 \
-  --initial-balance 100 \
-  --node-range 100 \
-  --no-mobility
+# Generic OppNet (epidemic routing)
+sudo PYTHONPATH=. python3 examples/oppnet.py --routing epidemic --medium adhoc --stations 4
+
+# Interactive MeshPay (Spray-and-Wait)
+sudo PYTHONPATH=. python3 examples/meshpay.py \
+  --routing spray-and-wait --medium adhoc \
+  --clients 3 --authorities 4 --accounts-per-station 5 --no-mobility
 ```
 
-For IEEE 802.11s mesh mode:
+Inside the MeshPay CLI, run `pay sta1 sta3 10`, `vpay sta1/u00001 sta3/u00001 10`, `balance`, `payments`, or `dtnlog`.
+
+### Step 2: Run a Custom Single Liveness Emulation
+
+Use [`examples/meshpay_benchmark.py`](examples/meshpay_benchmark.py) to sweep any of the five liveness parameters:
+
+| Liveness Axis | Key CLI Flags | Example Values |
+| :--- | :--- | :--- |
+| **Transaction rate** | `--payment-rate`, `--duration`, `--settle-time` | `0.1`, `0.25`, `0.5` tx/s |
+| **Mobility** | `--min-velocity`, `--max-velocity`, `--mobility-profile`, `--no-mobility` | `0.5`–`12.0` m/s, `uniform`, `mixed_bimodal`, `static_auth_mobile_client`, `fast_auth_slow_client` |
+| **Node density** | `--clients`, `--authorities`, `--area-width`, `--area-height`, `--node-range` | `10`–`40` clients, `4`–`16` authorities, `200x160` m, `30` m range |
+| **Capacity** | `--max-store-bundles`, `--max-store-bytes`, `--max-bundles-per-exchange`, `--max-bytes-per-exchange` | Store `8`–`64` (`0` = unbounded); `1`–`32` bundles/contact |
+| **Byzantine nodes** | `--attack relay --relay-policy ... --relay-targets ...`, `--byzantine-config` | `drop_all`, `drop_transfer_order`, `drop_signed_transfer_order`, `delay`, or JSON authority/user plan |
+
+Example single run with observational protocol tracing (`--trace`):
 
 ```bash
-sudo python3 examples/meshpay.py \
-  --routing epidemic \
-  --medium mesh \
-  --clients 3 \
-  --authorities 4 \
-  --accounts-per-station 5 \
-  --initial-balance 100 \
-  --node-range 100 \
-  --no-mobility
+sudo PYTHONPATH=. python3 examples/meshpay_benchmark.py \
+  --routing spray-and-wait --medium adhoc \
+  --clients 20 --authorities 8 --payment-rate 0.25 \
+  --duration 180 --settle-time 120 \
+  --area-width 200 --area-height 160 --node-range 30 \
+  --min-velocity 3.0 --max-velocity 5.0 \
+  --max-store-bundles 32 --max-bundles-per-exchange 4 \
+  --seed 20 --trace --no-clean \
+  --log-dir results/custom_run_seed20
 ```
 
----
+### Step 3: Run the Full Multi-Seed Liveness Suite (`M`, `C`, `B`, `X`, `S`)
 
-## Interactive CLI Commands
+[`experiments/run_btvn_liveness_suite.py`](experiments/run_btvn_liveness_suite.py) automates all paired controls, Byzantine placement selection, resource guards, and per-run metric extraction (`btvn_metrics.json`) with automatic skip/resume for passing runs.
 
-Inside the Mininet-WiFi CLI:
+| Campaign | Focus | Swept Parameters |
+| :--- | :--- | :--- |
+| **`M`** | Mobility regimes | Static compact/sparse, Low (`0.5–2`), Medium (`3–5`), High (`8–12 m/s`), `mixed_bimodal`, `static_auth_mobile_client`, `fast_auth_slow_client` |
+| **`C`** | Finite capacity | Relay store (`8..64`, unbounded), contact budget (`1..32` bundles/exchange), offered load (`0.1`, `0.25`, `0.5` tx/s) × mobility |
+| **`B`** | Byzantine faults | `2/4/6` top-centrality vs. random relays; selective drop/delay; `1..3` silent/invalid/delayed authorities; joint faults |
+| **`X`** | 3-way interaction | Mobility × tight capacity (`store=16`, `bw=2–4`) × targeted relays (`fast_mules`, `slow_nodes`, flooding clients, joint faults) |
+| **`S`** | Node scalability | Client density (`10..40` in `200x160` m), authority committee scaling (`4..16`), constant-density scaling (`14..56` nodes) |
 
-```text
-mininet-wifi> pay sta1 sta3 10
-```
+1. **Preview the planned runs (no root required):**
+   ```bash
+   PYTHONPATH=. python3 experiments/run_btvn_liveness_suite.py --dry-run --campaign all --seeds 20
+   ```
+2. **Execute one campaign (e.g., `M`) or the full suite across seeds:**
+   ```bash
+   sudo PYTHONPATH=. python3 experiments/run_btvn_liveness_suite.py --campaign M --seeds 20 21 22
+   # Or run all campaigns (M, C, B, X, S):
+   sudo PYTHONPATH=. python3 experiments/run_btvn_liveness_suite.py --campaign all --seeds 20 21 22
+   ```
+   To run specific cases only, add `--cases m_medium b_relay_top_4`. Outputs are saved under `results/btvn_suite/<campaign>/<case_id>_seed<seed>/`.
 
-This creates a payment from the physical station account `sta1` to `sta3`.
+### Step 4: Generate Publication Figures & CSV Tables
 
-For virtual logical accounts:
-
-```text
-mininet-wifi> vpay sta1/u00001 sta3/u00001 10
-```
-
-Show balances:
-
-```text
-mininet-wifi> balance
-mininet-wifi> balance sta1
-```
-
-Show virtual accounts:
-
-```text
-mininet-wifi> accounts
-mininet-wifi> accounts sta1
-```
-
-Show known payment confirmations:
-
-```text
-mininet-wifi> payments
-mininet-wifi> payments sta1
-```
-
-Inspect MeshPay payment events:
-
-```text
-mininet-wifi> paymentlog
-```
-
-Inspect DTN daemon logs:
-
-```text
-mininet-wifi> dtnlog
-mininet-wifi> dtnlog sta1
-```
-
-Inspect delivered DTN bundles:
-
-```text
-mininet-wifi> delivered
-mininet-wifi> delivered sta3
-```
-
-Inspect injected bundle creation events:
-
-```text
-mininet-wifi> created
-mininet-wifi> created sta1
-```
-
-Inspect stored bundle files:
-
-```text
-mininet-wifi> bundles
-mininet-wifi> bundles sta1
-```
-
----
-
-## Payment Protocol Flow
-
-A MeshPay payment follows this flow:
-
-```text
-1. Sender creates TransferOrder.
-2. TransferOrder is injected into DTN and sent to all authorities.
-3. Authorities validate and sign the TransferOrder.
-4. Each authority returns a SignedTransferOrder containing a signed weight-epoch vote.
-5. Sender collects votes representing strictly more than two-thirds of the epoch's voting power.
-6. Sender creates ConfirmationOrder.
-7. ConfirmationOrder is sent to the recipient and authorities.
-8. Recipient accepts the payment after receiving a valid ConfirmationOrder.
-9. Authorities update their off-chain account state.
-```
-
-The DTN layer only stores and forwards bundles. It does not interpret payment semantics. Payment logic is handled by MeshPay clients and authorities.
-
----
-
-## DTN / Epidemic Routing
-
-Each physical station runs one Epidemic Routing daemon:
-
-```text
-sta1  -> dtn/epidemic.py
-sta2  -> dtn/epidemic.py
-auth1 -> dtn/epidemic.py
-auth2 -> dtn/epidemic.py
-```
-
-The daemon stores and forwards bundles using a delay-tolerant, store-carry-forward model. Other stations can relay `TransferOrder`, `SignedTransferOrder`, and `ConfirmationOrder` bundles without processing them as payment objects.
-
-Only the final DTN destination processes the payment payload.
-
-Example:
-
-```text
-TransferOrder destined to auth1:
-    sta2 may store and forward it
-    only auth1 processes it
-
-SignedTransferOrder destined to sta1:
-    sta3 may store and forward it
-    only sta1 processes it
-
-ConfirmationOrder destined to sta3:
-    sta2 may store and forward it
-    only sta3 accepts the payment
-```
-
----
-
-## Virtual Accounts
-
-To benchmark thousands of logical payments without creating thousands of Mininet-WiFi stations, MeshPay supports virtual accounts.
-
-Example:
-
-```text
-Physical station:
-    sta1
-
-Virtual accounts:
-    sta1/u00001
-    sta1/u00002
-    sta1/u00003
-```
-
-A benchmark can run:
-
-```text
-12 physical client stations
-4 physical authority stations
-100 virtual accounts per client station
-```
-
-This gives:
-
-```text
-16 physical Mininet-WiFi stations
-1200 logical MeshPay accounts
-```
-
-This design allows high-volume payment workloads while keeping the wireless simulation within practical server limits.
-
----
-
-## Benchmarking
-
-Run a small sanity benchmark:
+Run the standalone plotting script on completed `results/btvn_suite/` runs:
 
 ```bash
-sudo python3 examples/meshpay_benchmark.py \
-  --routing epidemic \
-  --medium adhoc \
-  --clients 6 \
-  --authorities 4 \
-  --accounts-per-station 20 \
-  --payment-rate 2 \
-  --amount 1 \
-  --initial-balance 10000 \
-  --duration 120 \
-  --node-range 100 \
-  --no-mobility
+PYTHONPATH=. python3 scripts/plot_btvn_liveness_line_figures.py \
+  --suite-root results/btvn_suite \
+  --output-dir figures/btvn_liveness
 ```
 
-Run a larger virtual-account benchmark:
-
-```bash
-sudo python3 examples/meshpay_benchmark.py \
-  --routing epidemic \
-  --medium adhoc \
-  --clients 12 \
-  --authorities 4 \
-  --accounts-per-station 100 \
-  --payment-rate 10 \
-  --amount 1 \
-  --initial-balance 10000 \
-  --duration 900 \
-  --node-range 60 \
-  --area-width 200 \
-  --area-height 200
-```
-
-Run a high-connectivity baseline:
-
-```bash
-sudo python3 examples/meshpay_benchmark.py \
-  --routing epidemic \
-  --medium adhoc \
-  --clients 12 \
-  --authorities 4 \
-  --accounts-per-station 100 \
-  --payment-rate 50 \
-  --amount 1 \
-  --initial-balance 10000 \
-  --duration 300 \
-  --node-range 300 \
-  --no-mobility
-```
+This exports PDF, 300-DPI PNG, and summary CSV files for `L1a`–`L6`. See [`scripts/README.md`](scripts/README.md) for the full figure catalog and [`docs/BTVN_FIGURES_REVIEW_AND_ANALYSIS.md`](docs/BTVN_FIGURES_REVIEW_AND_ANALYSIS.md) for metric interpretation.
 
 ---
 
-## Benchmark Metrics
+## 5. Extending This Repository
 
-MeshPay records payment-level and DTN-level metrics.
-
-Main payment metrics:
-The primary loss-comparison metric is `offered_confirmation_rate_percent` (`payments_confirmed / payments_attempted`). `payment_confirmation_rate_percent` remains a conditional metric over admitted, created payments and must not be used alone to claim resilience under overload.
-
-
-```text
-payments_planned
-payments_attempted
-admission_rate_percent
-offered_confirmation_rate_percent
-payments_created
-payments_confirmed
-payments_accepted
-
-created_tps
-confirmed_tps
-accepted_tps
-
-payment_confirmation_rate_percent
-payment_acceptance_rate_percent
-```
-
-Payload throughput metrics:
-
-```text
-tx_payloads_per_second
-rx_payloads_per_second
-tx_plus_rx_payloads_per_second
-
-tx_bytes_per_second
-rx_bytes_per_second
-tx_plus_rx_bytes_per_second
-```
-
-Latency metrics:
-
-```text
-time_to_quorum_ms
-    all payment_created orders; confirmed payments end at confirmation_created,
-    unconfirmed payments are censored at benchmark end
-
-time_to_acceptance_ms
-    all payment_created orders; accepted payments end at payment_accepted,
-    unaccepted payments are censored at benchmark end
-
-payments_unconfirmed
-payments_unaccepted
-quorum_latency_completed_count
-quorum_latency_censored_count
-acceptance_latency_completed_count
-acceptance_latency_censored_count
-```
-
-Latency is now an all-created-payment metric. Under packet loss, failed or
-unconfirmed payments remain in the latency distribution until the benchmark
-observation window ends, so latency must still be interpreted together with
-confirmation and acceptance rates.
-
-Reports are written to:
-
-```text
-logs/benchmarks/meshpay_offline/
-├── benchmark.json
-├── benchmark.csv
-├── benchmark_config.json
-├── payment.log
-├── sta1-epidemic.log
-├── auth1-epidemic.log
-└── stores/
-```
+* **New DTN routing policy:** Subclass `DTNRouter` in [`dtn/`](dtn/) (following [`dtn/epidemic.py`](dtn/epidemic.py)) and register it in `ROUTER_FILES` in [`meshpay/benchmark/payment_config.py`](meshpay/benchmark/payment_config.py).
+* **New parameter sweep:** Append a `BtvnCaseSpec` entry in `build_campaign_specs()` inside [`experiments/run_btvn_liveness_suite.py`](experiments/run_btvn_liveness_suite.py).
+* **New Byzantine or relay behavior:** Extend [`meshpay/offline/byzantine_nodes/`](meshpay/offline/byzantine_nodes/) or [`attacks/relay_policy.py`](attacks/relay_policy.py).
+* **Wi-Fi 6 airtime calibration:** Benchmark and compare 802.11ax exchange times against the analytical model in [`analysis/wifi6_airtime.py`](analysis/wifi6_airtime.py) using [`scripts/calibrate_wifi6_exchange.py`](scripts/calibrate_wifi6_exchange.py).
 
 ---
 
-## Logs
+## 6. Cleanup & Citation
 
-Interactive demo logs:
-
-```text
-logs/examples/meshpay_offline/
-```
-
-Benchmark logs:
-
-```text
-logs/benchmarks/meshpay_offline/
-```
-
-Useful files:
-
-```text
-payment.log
-    MeshPay payment events.
-
-stores/epidemic/<node>/events.jsonl
-    DTN bundle creation, forwarding, and delivery events.
-
-stores/epidemic/<node>/delivered.log
-    Bundles delivered to a final destination node.
-
-<node>-epidemic.log
-    Per-node Epidemic Routing daemon output.
-```
-
----
-
-## Recommended Experiment Modes
-
-### 1. Protocol capacity baseline
-
-```bash
-sudo python3 examples/meshpay_benchmark.py \
-  --routing epidemic \
-  --medium adhoc \
-  --clients 12 \
-  --authorities 4 \
-  --accounts-per-station 100 \
-  --payment-rate 50 \
-  --amount 1 \
-  --initial-balance 10000 \
-  --duration 300 \
-  --node-range 300 \
-  --no-mobility
-```
-
-### 2. Dense mobile setting
-
-```bash
-sudo python3 examples/meshpay_benchmark.py \
-  --routing epidemic \
-  --medium adhoc \
-  --clients 12 \
-  --authorities 4 \
-  --accounts-per-station 100 \
-  --payment-rate 20 \
-  --amount 1 \
-  --initial-balance 10000 \
-  --duration 600 \
-  --node-range 80 \
-  --area-width 200 \
-  --area-height 200 \
-  --min-velocity 0.5 \
-  --max-velocity 2.0
-```
-
-### 3. Sparse opportunistic setting
-
-```bash
-sudo python3 examples/meshpay_benchmark.py \
-  --routing epidemic \
-  --medium adhoc \
-  --clients 12 \
-  --authorities 4 \
-  --accounts-per-station 100 \
-  --payment-rate 5 \
-  --amount 1 \
-  --initial-balance 10000 \
-  --duration 1800 \
-  --node-range 30 \
-  --area-width 200 \
-  --area-height 200 \
-  --min-velocity 0.5 \
-  --max-velocity 2.0
-```
-
-For thesis-quality evaluation, repeat each experiment with multiple seeds:
-
-```bash
---seed 1
---seed 2
---seed 3
---seed 4
---seed 5
-```
-
----
-
-## Current Limitations
-
-MeshPay is currently a research prototype.
-
-Known limitations:
-
-* Cryptographic signatures are deterministic prototype signatures, not production cryptography.
-* The implementation is intended for simulation and experimental evaluation.
-* No production blockchain settlement layer is currently integrated.
-* No real mobile device deployment is included.
-* Epidemic Routing can create many duplicate bundle copies under high load.
-* Large experiments should use virtual accounts instead of increasing physical Mininet-WiFi station count.
-
-### Weighted Voting
-
-Each run creates `weighted_quorum_state.json` in its log directory. Every authority starts
-with equal power; after every 100 unique confirmations, certificate signers receive one
-performance credit and the next immutable weight epoch is calculated. Individual power is
-capped at 30% by default. Certificates carry their epoch, committee digest, and signed voting
-units so delayed recipients and authorities can validate historical quorum decisions.
-
-Use `--weight-epoch-size` and `--max-voting-power-share` in the interactive demo and benchmark
-entry points to tune the emulation. This is a capped performance heuristic, not a formal
-stake-based BFT security model.
-
----
-
-## Troubleshooting
-
-Clean Mininet and old daemons:
+Clean lingering Mininet-WiFi interfaces or DTN daemons between interrupted runs:
 
 ```bash
 sudo mn -c
-sudo pkill -f epidemic.py || true
+sudo pkill -f "dtn/(epidemic|spray_and_wait|prophet)\.py" || true
 ```
 
-Remove old logs:
-
-```bash
-rm -rf logs/examples/meshpay_offline
-rm -rf logs/benchmarks/meshpay_offline
-```
-
-Avoid plotting during benchmarks:
-
-```text
-Do not use --plot for performance experiments.
-```
-
-If manual movement causes GUI errors, run without `--plot`.
-
-Check if bundles are being injected:
-
-```text
-mininet-wifi> created sta1
-mininet-wifi> bundles sta1
-mininet-wifi> paymentlog
-```
-
-Check if DTN exchange is working:
-
-```text
-mininet-wifi> dtnlog
-mininet-wifi> delivered
-```
-
----
-
-## Citation
-
-If you use MeshPay in academic work, please cite:
+If you build upon this repository, please cite:
 
 ```bibtex
 @inproceedings{do2026meshpay,
@@ -660,20 +263,6 @@ If you use MeshPay in academic work, please cite:
   year={2026},
   organization={IEEE}
 }
-
 ```
 
----
-
-## Contact
-
-Quang Huy Do
-Email: [huydo21052000@gmail.com](mailto:huydo21052000@gmail.com)
-
----
-
-## License
-
-Licensed under the Apache License 2.0.
-
-© 2026 Quang Huy Do.
+**License:** Apache License 2.0 — see [`LICENSE`](LICENSE).

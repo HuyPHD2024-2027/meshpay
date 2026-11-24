@@ -6,7 +6,7 @@ import json
 from dtn.bundle import Bundle
 from dtn.epidemic import EpidemicRouter
 from dtn.router import _decode_message
-from dtn.spray_and_wait import SprayAndWaitRouter
+from dtn.spray_and_wait import DEFAULT_INITIAL_COPIES, SprayAndWaitRouter
 from dtn.tracing import read_traces
 
 
@@ -21,7 +21,7 @@ def test_tracing_preserves_spray_copy_allocation_and_default_wire_message(tmp_pa
     for router in (plain, traced):
         selected = router.select_bundles_for_peer(set(), "relay")
         frames.append(router._bundles_to_batch(selected, "relay"))
-        assert router._copies[bundle.bundle_id] == 16
+        assert router._copies[bundle.bundle_id] == DEFAULT_INITIAL_COPIES // 2
     exchange_id = frames[1].pop("observation_exchange_id")
     assert frames[0] == frames[1]
     traced.trace.acknowledge("relay", exchange_id, [bundle.bundle_id])

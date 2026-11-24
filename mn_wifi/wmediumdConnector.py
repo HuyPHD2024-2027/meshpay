@@ -189,11 +189,38 @@ class WStarter(object):
         if wm == 0:
             self.is_initialized = True
             self.initialize(**kwargs)
+            self._wait_for_wmediumd_socket()
             w_server.connect()
         else:
             info('*** Wmediumd is being used, but it is not installed.\n' \
                  '*** Please install Wmediumd with sudo util/install.sh -l.\n')
             exit(1)
+
+    def _raise_if_wmediumd_exited(self):
+        if self.wmd_process is None:
+            return
+        rc = self.wmd_process.poll()
+        if rc is None:
+            return
+        log_text = ""
+        try:
+            if WStarter.wmd_logfile is not None:
+                WStarter.wmd_logfile.flush()
+                with open(WStarter.wmd_logfile.name, "r", errors="replace") as lf:
+                    log_text = lf.read()
+        except OSError:
+            pass
+        raise WmediumdException(
+            f"wmediumd exited with code {rc}: {log_text.strip()}"
+        )
+
+    def _wait_for_wmediumd_socket(self, polls: int = 40, interval_s: float = 0.05):
+        for _ in range(polls):
+            self._raise_if_wmediumd_exited()
+            if os.path.exists(w_cst.SOCKET_PATH):
+                return
+            sleep(interval_s)
+        self._raise_if_wmediumd_exited()
 
     def initialize(self, **kwargs):
         """
@@ -329,6 +356,18 @@ class WStarter(object):
         debug("Name of wmediumd log: %s\n" % WStarter.wmd_logfile.name)
         #if self.is_managed:
         #    cmdline[0:0] = ["nohup"]
+
+        if os.path.exists(w_cst.SOCKET_PATH):
+            try:
+                probe = subprocess.run(
+                    ['pgrep', '-x', 'wmediumd'],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                if probe.returncode != 0:
+                    os.unlink(w_cst.SOCKET_PATH)
+            except OSError:
+                pass
 
         self.wmd_process = subprocess.Popen(cmdline, shell=False,
                                             stdout=WStarter.wmd_logfile,

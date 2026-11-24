@@ -256,6 +256,8 @@ def main() -> None:
         max_parallel_exchanges=args.max_parallel_exchanges,
         max_bundles_per_exchange=args.max_bundles_per_exchange,
         max_bytes_per_exchange=args.max_bytes_per_exchange,
+        max_store_bundles=args.max_store_bundles,
+        max_store_bytes=args.max_store_bytes,
         max_summary_ids=args.max_summary_ids,
         max_inbound_exchanges=args.max_inbound_exchanges,
         contact_miss_log_interval=args.contact_miss_log_interval,

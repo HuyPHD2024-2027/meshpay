@@ -73,16 +73,11 @@ class MeshPayRuntime:
         trace_seed: int = 0,
         trace_scenario_id: str = "preflight",
         trace_sample_interval: float = 1.0,
-        trace_kernel_radio: bool = False,
-        trace_directed_probes: bool = False,
-        trace_radio_frames: bool = False,
+        max_bundles_per_exchange: int = dtn_config.DEFAULT_MAX_BUNDLES_PER_EXCHANGE,
+        max_bytes_per_exchange: int = dtn_config.DEFAULT_MAX_BYTES_PER_EXCHANGE,
+        max_store_bundles: int = 0,
+        max_store_bytes: int = 0,
     ) -> None:
-        if trace_kernel_radio and trace_dir is None:
-            raise ValueError("kernel radio observations require a trace directory")
-        if trace_directed_probes and (trace_dir is None or medium != "adhoc"):
-            raise ValueError("directed probes require ad-hoc mode and a trace directory")
-        if trace_radio_frames and trace_dir is None:
-            raise ValueError("radio frame capture requires a trace directory")
         self.net = net
         self.clients = list(clients)
         self.authorities = list(authorities)
@@ -100,6 +95,10 @@ class MeshPayRuntime:
         self.payment_poll_interval = payment_poll_interval
         self.medium = medium
         self.bundle_ttl = float(bundle_ttl)
+        self.max_bundles_per_exchange = max(1, int(max_bundles_per_exchange))
+        self.max_bytes_per_exchange = max(1024, int(max_bytes_per_exchange))
+        self.max_store_bundles = max(0, int(max_store_bundles))
+        self.max_store_bytes = max(0, int(max_store_bytes))
 
         self.file_offsets: dict[str, int] = {}
         self.processes = []
@@ -172,22 +171,11 @@ class MeshPayRuntime:
                                        byzantine_authorities=[node.name for node in self.authorities
                                                               if bool(getattr(node, "is_byzantine", False))])
         self.trace_state_collector = None
-        self.trace_directed_probe_collector = None
-        self.trace_radio_frame_collector = None
         if self.trace is not None:
             from meshpay.benchmark.state_trace import NodeStateCollector
             self.trace_state_collector = NodeStateCollector(self.nodes, Path(trace_dir), seed=trace_seed,
                                                           scenario_id=trace_scenario_id, roles=self.trace.roles,
-                                                          interval=trace_sample_interval,
-                                                          kernel_radio=trace_kernel_radio)
-            if trace_directed_probes:
-                from meshpay.benchmark.directed_probe import DirectedProbeCollector
-                self.trace_directed_probe_collector = DirectedProbeCollector(
-                    self.nodes, Path(trace_dir), seed=trace_seed,
-                    scenario_id=trace_scenario_id, roles=self.trace.roles)
-            if trace_radio_frames:
-                from meshpay.benchmark.frame_capture import RadioFrameCapture
-                self.trace_radio_frame_collector = RadioFrameCapture(self.nodes, Path(trace_dir))
+                                                          interval=trace_sample_interval)
         self.trace_seed = trace_seed
         self.trace_scenario_id = trace_scenario_id
 
@@ -200,15 +188,9 @@ class MeshPayRuntime:
         self.ensure_payment_log()
         self.start_delivery_listener()
         self.start_dtn_routers()
-        frame_capture = getattr(self, "trace_radio_frame_collector", None)
-        if frame_capture is not None:
-            frame_capture.start()
         trace_state = getattr(self, "trace_state_collector", None)
         if trace_state is not None:
             trace_state.start()
-        directed_probes = getattr(self, "trace_directed_probe_collector", None)
-        if directed_probes is not None:
-            directed_probes.start()
         time.sleep(2)
 
     def configure_byzantine_phase_schedule(
@@ -248,18 +230,6 @@ class MeshPayRuntime:
         self.running = False
         trace_state = getattr(self, "trace_state_collector", None)
         trace_failure = None
-        directed_probes = getattr(self, "trace_directed_probe_collector", None)
-        if directed_probes is not None:
-            try:
-                directed_probes.stop()
-            except Exception as exc:
-                trace_failure = exc
-        frame_capture = getattr(self, "trace_radio_frame_collector", None)
-        if frame_capture is not None:
-            try:
-                frame_capture.stop()
-            except Exception as exc:
-                trace_failure = exc
         if trace_state is not None:
             try:
                 trace_state.stop()
@@ -498,6 +468,10 @@ class MeshPayRuntime:
                 f"--socket-timeout {dtn_config.DEFAULT_SOCKET_TIMEOUT} "
                 f"--max-backoff {dtn_config.DEFAULT_MAX_BACKOFF} "
                 f"--max-parallel-exchanges {dtn_config.DEFAULT_MAX_PARALLEL_EXCHANGES} "
+                f"--max-bundles-per-exchange {self.max_bundles_per_exchange} "
+                f"--max-bytes-per-exchange {self.max_bytes_per_exchange} "
+                f"--max-store-bundles {self.max_store_bundles} "
+                f"--max-store-bytes {self.max_store_bytes} "
                 f"--contact-miss-log-interval {dtn_config.DEFAULT_CONTACT_MISS_LOG_INTERVAL} "
                 f"--success-cooldown {dtn_config.DEFAULT_SUCCESS_COOLDOWN} "
                 f"> {shlex.quote(str(log_file))} 2>&1 &"
@@ -511,6 +485,19 @@ class MeshPayRuntime:
             "type": "relay_policy_update", "config": config, "active": active})
         if response.get("type") != "relay_policy_ack" or response.get("active") is not active:
             raise RuntimeError(f"relay policy update rejected by {node_name}: {response}")
+
+    def set_contact_budget(self, node_name: str, config: dict, active: bool) -> None:
+        """Install an opt-in peer service budget for a controlled emulation."""
+        response = self._send_control_message(node_name, {
+            "type": "contact_budget_update", "config": config, "active": active})
+        if response.get("type") != "contact_budget_ack" or response.get("active") is not active:
+            raise RuntimeError(f"contact budget update rejected by {node_name}: {response}")
+
+    def contact_budget_status(self, node_name: str) -> dict:
+        response = self._send_control_message(node_name, {"type": "contact_budget_status"})
+        if response.get("type") != "contact_budget_status":
+            raise RuntimeError(f"contact budget status unavailable from {node_name}: {response}")
+        return response
 
     def stop_dtn_routers(self) -> None:
         info("*** Stopping MeshPay DTN daemons\n")

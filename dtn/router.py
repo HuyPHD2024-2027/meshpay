@@ -19,6 +19,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from dtn import config
 from dtn.bundle import Bundle
+from dtn.contact_budget import ContactBudget, ContactBudgetConfig
 from dtn.store import BundleStore
 from dtn.observations import normalize_router_event
 from attacks.relay_policy import RelayFaultPolicy, RelayPolicyConfig, payload_kind
@@ -31,10 +32,17 @@ from attacks.relay_policy import RelayFaultPolicy, RelayPolicyConfig, payload_ki
 DEFAULT_DISCOVERY_PORT: int = config.DEFAULT_DISCOVERY_PORT
 DEFAULT_EXCHANGE_PORT:  int = config.DEFAULT_EXCHANGE_PORT
 
-# Compress only when raw JSON exceeds this size.
+# Wire encoding mode:
+# - "compact_json" (default): unified deterministic single-line JSON with
+#   minimal separators, matching the analytical airtime model byte-for-byte.
+# - "legacy": historical thresholded plain-JSON / base64(zlib) hybrid encoding.
+WIRE_ENCODING_ENV = "MESHPAY_WIRE_ENCODING"
+DEFAULT_WIRE_ENCODING = "compact_json"
+
+# Compress only when raw JSON exceeds this size (legacy encoding mode).
 _COMPRESS_THRESHOLD_BYTES: int = 512
 
-# Only use the compressed form when it is meaningfully smaller.
+# Only use the compressed form when it is meaningfully smaller (legacy mode).
 _COMPRESS_MIN_RATIO: float = 0.90
 
 # Hard cap on the seen-nonces dict.
@@ -46,13 +54,26 @@ _NONCE_DICT_EVICT_TO: int = 500
 # Wire helpers (module-level — no self needed)
 # ---------------------------------------------------------------------------
 
-def _encode_message(msg: dict) -> str:
+def active_wire_encoding(wire_encoding: str | None = None) -> str:
+    """Return active DTN wire encoding ('compact_json' or 'legacy')."""
+    mode = (wire_encoding or os.environ.get(WIRE_ENCODING_ENV) or DEFAULT_WIRE_ENCODING).strip().lower()
+    if mode not in {"compact_json", "legacy"}:
+        raise ValueError(f"unsupported wire encoding: {mode!r}")
+    return mode
+
+
+def _encode_message(msg: dict, wire_encoding: str | None = None) -> str:
     """Serialise *msg* to a single newline-terminated wire line.
 
-    Small messages are sent as plain JSON (no base64 overhead).
-    Larger messages are zlib-compressed (level 1) and base64-encoded, but only
-    when compression actually shrinks the payload.
+    Under the default ``compact_json`` mode, all control vectors and bundle
+    batches use deterministic compact JSON (``separators=(',', ':')``) so
+    wire lengths follow exact analytical byte equations. Under ``legacy`` mode,
+    messages exceeding 512 bytes use ``base64(zlib(raw))`` when smaller.
     """
+    mode = active_wire_encoding(wire_encoding)
+    if mode == "compact_json":
+        return json.dumps(msg, separators=(",", ":")) + "\n"
+
     raw = json.dumps(msg).encode("utf-8")
     if len(raw) > _COMPRESS_THRESHOLD_BYTES:
         compressed = zlib.compress(raw, level=1)
@@ -128,13 +149,20 @@ class DTNRouter:
         trace_seed: int = 0,
         trace_scenario: str = "preflight",
         trace_role: str = "unknown",
+        max_store_bundles: int = 0,
+        max_store_bytes: int = 0,
     ) -> None:
         if discovery_mode not in {"adhoc", "mesh"}:
             raise ValueError("discovery_mode must be one of: adhoc, mesh")
 
         self.node             = node
-        self.store            = BundleStore(store_path)
+        self.store            = BundleStore(
+            store_path,
+            max_bundles=max_store_bundles,
+            max_bytes=max_store_bytes,
+        )
         self.relay_fault = RelayFaultPolicy(node)
+        self.contact_budget = ContactBudget()
         self.trace = None
         if trace_file is not None:
             from dtn.transport_trace import TransportTrace
@@ -269,6 +297,14 @@ class DTNRouter:
                     sort_keys=True,
                 )
             )
+            self.record_event({"event": "buffer_sample",
+                               "stored_bundles": len(self.store.ids()),
+                               "capacity_drops": self.store.diagnostics.get("capacity_drops", 0),
+                               "buffer_model": (
+                                   "bounded_in_memory_store"
+                                   if (self.store.max_bundles > 0 or self.store.max_bytes > 0)
+                                   else "unbounded_in_memory_store"
+                               )})
 
     # ------------------------------------------------------------------
     # Wire I/O
@@ -306,6 +342,15 @@ class DTNRouter:
     def _relay_visible_bundles(self, bundles: List[Bundle], peer_node: str) -> List[Bundle]:
         visible = []
         for bundle in bundles:
+            wire_bytes = (len(_encode_message({"type": "bundle_batch", "bundles": [bundle.to_dict()]}).encode("utf-8"))
+                          if self.contact_budget.applies(bundle, peer_node) else 0)
+            budget_decision = self.contact_budget.decision(bundle, peer_node, wire_bytes, now=time.time())
+            if budget_decision != "pass":
+                self.record_event({"event": "contact_budget_restricted", "bundle_id": bundle.bundle_id,
+                                   "peer": peer_node, "reason": budget_decision,
+                                   "estimated_single_bundle_wire_bytes": wire_bytes,
+                                   "budget": self.contact_budget.snapshot()})
+                continue
             was_held = bundle.bundle_id in self.relay_fault._held_until
             decision = self.relay_fault.decision(bundle)
             if decision == "pass":
@@ -650,6 +695,24 @@ class DTNRouter:
                     writer.flush()
                     continue
 
+                if request.get("type") == "contact_budget_update":
+                    try:
+                        enabled = request.get("active") is True
+                        budget = ContactBudgetConfig(**request["config"]) if enabled else None
+                        self.contact_budget.configure(budget)
+                        self.record_event({"event": "contact_budget_configured", "active": enabled,
+                                           "config": request.get("config") if enabled else None})
+                        self._send(writer, {"type": "contact_budget_ack", "active": enabled})
+                    except (KeyError, TypeError, ValueError) as exc:
+                        self._send(writer, {"type": "error", "error": str(exc)})
+                    writer.flush()
+                    continue
+
+                if request.get("type") == "contact_budget_status":
+                    self._send(writer, {"type": "contact_budget_status", **self.contact_budget.snapshot()})
+                    writer.flush()
+                    continue
+
                 self._send(writer, {"type": "error", "error": "unsupported control message"})
                 writer.flush()
         except socket.timeout:
@@ -838,6 +901,16 @@ class DTNRouter:
         except Exception:
             pass
 
+    @staticmethod
+    def _enable_tcp_nodelay(conn: Any) -> None:
+        """Disable Nagle buffering on TCP sockets while tolerating test doubles."""
+        if not hasattr(conn, "setsockopt"):
+            return
+        try:
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+
     def _handle_incoming_exchange(self, conn: socket.socket, addr) -> None:
         """Server-side pipelined exchange.
 
@@ -849,6 +922,7 @@ class DTNRouter:
         """
         peer_node: str | None = None
         try:
+            self._enable_tcp_nodelay(conn)
             conn.settimeout(self.socket_timeout)
             reader = conn.makefile("r")
             writer = conn.makefile("w")
@@ -987,6 +1061,7 @@ class DTNRouter:
             if existing is not None:
                 return existing
             conn = socket.create_connection((peer_ip, peer_port), timeout=self.connect_timeout)
+            self._enable_tcp_nodelay(conn)
             conn.settimeout(self.socket_timeout)
             session = (conn, conn.makefile("r"), conn.makefile("w"))
             self._peer_sessions[key] = session
@@ -1042,21 +1117,27 @@ class DTNRouter:
                 })
                 return
 
+            t_conn_start = time.perf_counter()
             conn, reader, writer = self._peer_session(peer_node, peer_ip, peer_port)
+            t_ex_start = time.perf_counter()
+            connect_ms = (t_ex_start - t_conn_start) * 1000.0
             sent_bytes = received_bytes = 0
 
             # 1. Snapshot for our id list (used in the opening summary).
             local_bundles, local_ids = self.store.snapshot()
 
             # 2. Send opening summary immediately (don't wait for server reply).
+            t_p0 = time.perf_counter()
             sent_bytes += self._send(
                 writer,
                 self._summary_message(peer_node, local_bundles, local_ids),
             )
             writer.flush()
+            t_p1 = time.perf_counter()
 
             # 3. Receive server opening summary.
             response, n = self._recv(reader)
+            t_p2 = time.perf_counter()
             received_bytes += n
             if not response:
                 raise ConnectionError("peer closed persistent exchange session")
@@ -1066,6 +1147,7 @@ class DTNRouter:
 
             # 4. Receive server bundle batch.
             batch_data, n = self._recv(reader)
+            t_p3 = time.perf_counter()
             received_bytes += n
             received_count = self._process_incoming_batch(batch_data, peer_node)
 
@@ -1080,10 +1162,13 @@ class DTNRouter:
             outgoing_batch["ack_ids"] = self._batch_bundle_ids(batch_data)
             if self.trace is not None:
                 outgoing_batch["observation_ack_exchange_id"] = batch_data.get("observation_exchange_id")
+            t_p4_start = time.perf_counter()
             sent_bytes += self._send(writer, outgoing_batch)
             writer.flush()
+            t_p4 = time.perf_counter()
 
             ack, n = self._recv(reader)
+            t_p5 = time.perf_counter()
             received_bytes += n
             if ack.get("type") != "exchange_ack":
                 raise ConnectionError(f"invalid exchange acknowledgement: {ack!r}")
@@ -1102,6 +1187,7 @@ class DTNRouter:
                 received_count=received_count,
                 sent_count=sent_count,
             )
+            exchange_duration_ms = (t_p5 - t_ex_start) * 1000.0
             self.record_event({
                 "event":          "exchange",
                 "peer":           peer_node,
@@ -1113,6 +1199,16 @@ class DTNRouter:
                 "received_bytes": received_bytes,
                 "local_id_count": len(local_ids),
                 "peer_id_count": len(peer_ids),
+                "wire_encoding": active_wire_encoding(),
+                "exchange_duration_ms": round(exchange_duration_ms, 4),
+                "phase_timings_ms": {
+                    "connect_ms": round(connect_ms, 4),
+                    "sv_send_ms": round((t_p1 - t_p0) * 1000.0, 4),
+                    "sv_recv_ms": round((t_p2 - t_p1) * 1000.0, 4),
+                    "batch_recv_ms": round((t_p3 - t_p2) * 1000.0, 4),
+                    "batch_send_ms": round((t_p4 - t_p4_start) * 1000.0, 4),
+                    "ack_recv_ms": round((t_p5 - t_p4) * 1000.0, 4),
+                },
                 "store_diagnostics": dict(self.store.diagnostics),
             })
             success = True
@@ -1777,6 +1873,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-parallel-exchanges",   type=int,   default=config.DEFAULT_MAX_PARALLEL_EXCHANGES)
     parser.add_argument("--max-bundles-per-exchange", type=int, default=config.DEFAULT_MAX_BUNDLES_PER_EXCHANGE)
     parser.add_argument("--max-bytes-per-exchange", type=int, default=config.DEFAULT_MAX_BYTES_PER_EXCHANGE)
+    parser.add_argument("--max-store-bundles", type=int, default=0)
+    parser.add_argument("--max-store-bytes", type=int, default=0)
     parser.add_argument("--max-summary-ids", type=int, default=config.DEFAULT_MAX_SUMMARY_IDS)
     parser.add_argument("--max-inbound-exchanges", type=int, default=config.DEFAULT_MAX_INBOUND_EXCHANGES)
     parser.add_argument("--contact-miss-log-interval",type=float, default=config.DEFAULT_CONTACT_MISS_LOG_INTERVAL)
@@ -1816,6 +1914,10 @@ def main() -> None:
         socket_timeout=args.socket_timeout,
         max_backoff=args.max_backoff,
         max_parallel_exchanges=args.max_parallel_exchanges,
+        max_bundles_per_exchange=args.max_bundles_per_exchange,
+        max_bytes_per_exchange=args.max_bytes_per_exchange,
+        max_store_bundles=args.max_store_bundles,
+        max_store_bytes=args.max_store_bytes,
         contact_miss_log_interval=args.contact_miss_log_interval,
         success_cooldown=args.success_cooldown,
         discovery_mode=args.discovery_mode,

@@ -16,12 +16,13 @@ from meshpay.offline.virtual_accounts import make_account_id
 
 STATIC_TOPOLOGIES = ("line", "redundant_diamond", "redundant_diamond_close",
                      "bridge", "sparse", "compact_grid_25", "compact_grid_28",
-                     "bridge_28", "redundant_bridge_28", "range_boundary")
+                     "bridge_28", "redundant_bridge_28", "range_boundary", "c1_bridge_5")
 # Users that must exist for a preset's fixed user coordinates (None = any).
 STATIC_TOPOLOGY_CLIENTS = {"line": None, "redundant_diamond": 3, "redundant_diamond_close": 3,
                            "bridge": 3, "sparse": None, "compact_grid_25": 21,
                            "compact_grid_28": 20, "bridge_28": 20,
-                           "redundant_bridge_28": 20, "range_boundary": 3}
+                           "redundant_bridge_28": 20, "range_boundary": 3,
+                           "c1_bridge_5": 2}
 
 
 def _scale28_cluster_position(index: int, *, redundant: bool) -> tuple[float, float]:
@@ -67,6 +68,12 @@ def static_position(index: int, topology: str) -> tuple[float, float]:
         # Keep the 30 m payment chain; sta3 tests the 34 m diagonal from sta2.
         fixed = {1: (10, 10), 2: (40, 10), 3: (10, 26)}
         return fixed.get(index, (70 + (index - 4) * 30, 10))
+    if topology == "c1_bridge_5":
+        if not 1 <= index <= 5:
+            raise ValueError("c1_bridge_5 requires exactly five stations")
+        # Every intended hop is within the configured 30 m radio range;
+        # payer-authority pairs remain more than 30 m apart.
+        return ((10, 100), (35, 100), (58, 88), (58, 100), (58, 112))[index - 1]
     if topology == "redundant_diamond":
         # Two user branches sta1-sta2-auth1 and sta1-sta3-auth1.
         branch = {1: (10, 100), 2: (70, 70), 3: (70, 130)}
@@ -104,14 +111,31 @@ def station_params(
         x, y = static_position(index, getattr(config, "static_topology", "line"))
         params["position"] = f"{x:.2f},{y:.2f},0"
     else:
+        profile = getattr(config, "mobility_profile", "uniform")
+        if profile == "mixed_bimodal":
+            min_v, max_v = (0.5, 2.0) if index % 2 == 1 else (8.0, 12.0)
+        elif profile == "static_auth_mobile_client":
+            min_v, max_v = (
+                (config.min_velocity, config.max_velocity)
+                if index <= config.clients
+                else (0.1, 0.2)
+            )
+        elif profile == "fast_auth_slow_client":
+            min_v, max_v = (
+                (0.5, 2.0)
+                if index <= config.clients
+                else (8.0, 12.0)
+            )
+        else:
+            min_v, max_v = config.min_velocity, config.max_velocity
         params.update(
             {
                 "min_x": 0,
                 "max_x": config.area_width,
                 "min_y": 0,
                 "max_y": config.area_height,
-                "min_v": config.min_velocity,
-                "max_v": config.max_velocity,
+                "min_v": min_v,
+                "max_v": max_v,
             }
         )
 

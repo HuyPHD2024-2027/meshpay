@@ -4,9 +4,12 @@
    @Contributor: Joaquin Alvarez (j.alvarez@uah.es)
 """
 
+from functools import lru_cache
+import os
 from os import system as sh, getpid
 import re
 import subprocess
+import tempfile
 from time import sleep
 from glob import glob
 from subprocess import check_output as co, CalledProcessError
@@ -21,6 +24,32 @@ from mn_wifi.wmediumdConnector import DynamicIntfRef, \
     WStarter, SNRLink, w_pos, w_cst, w_server, ERRPROBLink, \
     wmediumd_mode, w_txpower, w_gain, w_height, w_medium
 from mn_wifi.frequency import Frequency as Getfreq
+
+
+@lru_cache(maxsize=32)
+def hostapd_supports_option(option: str, binary: str = "hostapd") -> bool:
+    """Return True when the installed hostapd binary recognizes ``option``."""
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False) as tf:
+            tf.write(f"interface=lo\ndriver=nl80211\n{option}=1\n")
+            tmp_path = tf.name
+        proc = subprocess.run(
+            [binary, "-dd", tmp_path],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=3,
+        )
+        return f"unknown configuration item '{option}'" not in (proc.stdout or "")
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 class IntfWireless(Intf):
@@ -745,10 +774,13 @@ class HostapdConfig(IntfWireless):
             if "ctrl_interface=/var/run/hostapd" not in cmd:
                cmd += "\nctrl_interface=/var/run/hostapd"
                cmd += "\nctrl_interface_group=0"
-            
-            self.ap_config_file(cmd, intf)
 
-            if '-' in intf.name: intf.setMAC(intf.mac)
+            if '-' in intf.name and intf.mac:
+                cur_mac = intf.getMAC()
+                if not cur_mac or cur_mac.lower() != intf.mac.lower():
+                    intf.setMAC(intf.mac)
+
+            self.ap_config_file(cmd, intf)
 
             if 'phywlan' in intf.node.params: intf.node.params.pop('phywlan', None)
 
@@ -899,14 +931,20 @@ class HostapdConfig(IntfWireless):
                     cmd += '\nwmm_enabled=1'
                     if intf.mode != 'ax2':
                         cmd += '\nieee80211n=1'
-                    if intf.mode == 'be':
+                    if intf.mode == 'be' and hostapd_supports_option('ieee80211be'):
                         cmd += '\nieee80211be=1'
-                    if intf.mode == 'ac':
+                    if intf.mode in ('ac', 'ax5') and hostapd_supports_option('ieee80211ac'):
                         cmd += '\nieee80211ac=1'
                     if 'ax' in intf.mode or intf.mode == 'be':
-                        cmd += '\nieee80211ax=1'
-                        if intf.ieee80211w:
-                            cmd += '\nop_class=131'
+                        if hostapd_supports_option('ieee80211ax'):
+                            cmd += '\nieee80211ax=1'
+                            if intf.ieee80211w:
+                                cmd += '\nop_class=131'
+                        else:
+                            info(
+                                f"*** hostapd built without CONFIG_IEEE80211AX=y; "
+                                f"using ieee80211n=1 + wmm_enabled=1 fallback for mode={intf.mode}\n"
+                            )
 
                 if intf.ieee80211r:
                     if intf.mobility_domain:
@@ -1478,7 +1516,8 @@ class wmediumd(object):
         self.configWmediumd(**kwargs)
 
     def configWmediumd(self, wlinks, fading_cof, noise_th, stations,
-                       aps, cars, aircrafts, satellites, ppm, mediums):
+                       aps, cars, aircrafts, satellites, ppm, mediums,
+                       per_data_file=None):
         "Configure wmediumd"
         intfrefs = []
         isnodeaps = []
@@ -1544,7 +1583,8 @@ class wmediumd(object):
             mediums_id_list.append(medium_intf_ids)
         WStarter(intfrefs=intfrefs, links=self.links, pos=self.positions,
                  fading_cof=fading_cof, noise_th=noise_th, txpowers=self.txpowers,
-                 isnodeaps=isnodeaps, ppm=ppm, mediums=mediums_id_list)
+                 isnodeaps=isnodeaps, ppm=ppm, mediums=mediums_id_list,
+                 per_data_file=per_data_file)
 
     @staticmethod
     def get_position(pos=None):

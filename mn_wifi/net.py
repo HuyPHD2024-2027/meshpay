@@ -66,7 +66,7 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
                  client_isolation=False, plot=False, plot3d=False, docker=False,
                  container='mininet-wifi', ssh_user='alpha', rec_rssi=False,
                  wwan_module='wwan_hwsim', json_file=None, ac_method=None,
-                 btdevice=BTNode, **kwargs):
+                 btdevice=BTNode, per_data_file=None, **kwargs):
         """Create Mininet object.
 
            accessPoint: default Access Point class
@@ -187,6 +187,7 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
         self.initial_mediums = []
         self.isEnergyMonitor = False
         self.energyMonitorKwargs = {}
+        self.per_data_file = per_data_file
 
         if autoSetPositions and link == wmediumd:
             self.wmediumd_mode = interference
@@ -1530,7 +1531,8 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
         wmediumd(wlinks=self.wlinks, fading_cof=self.fading_cof,
                  noise_th=self.noise_th, stations=self.stations,
                  aps=self.aps, cars=self.cars, aircrafts=self.aircrafts,
-                 satellites=self.satellites, ppm=ppm, mediums=self.initial_mediums)
+                 satellites=self.satellites, ppm=ppm, mediums=self.initial_mediums,
+                 per_data_file=self.per_data_file)
 
     def start_wmediumd_802154(self):
         wmediumd_802154(wlinks=self.wlinks, fading_cof=self.fading_cof,

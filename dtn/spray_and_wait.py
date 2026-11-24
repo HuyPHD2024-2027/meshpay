@@ -9,7 +9,7 @@ from dtn.bundle import Bundle
 from dtn.router import DTNRouter, inject_bundle, parse_args
 
 
-DEFAULT_INITIAL_COPIES = 32
+DEFAULT_INITIAL_COPIES = 8
 
 
 class SprayAndWaitRouter(DTNRouter):
@@ -63,7 +63,9 @@ class SprayAndWaitRouter(DTNRouter):
                 current_ids = self.store.ids()
                 candidates = self.store.unknown_to_peer(known, peer_node=peer_node)
 
-            candidates.sort(key=lambda bundle: (bundle.dst != peer_node, bundle.created_at))
+            # Direct deliveries first, then newest bundles first to prevent stale
+            # already-certified orders from head-of-line blocking fresh traffic.
+            candidates.sort(key=lambda bundle: (bundle.dst != peer_node, -bundle.created_at))
 
             # Drop copy-count state for expired/pruned bundles.
             for bundle_id in list(self._copies):
@@ -155,6 +157,8 @@ def main() -> None:
         max_parallel_exchanges=args.max_parallel_exchanges,
         max_bundles_per_exchange=args.max_bundles_per_exchange,
         max_bytes_per_exchange=args.max_bytes_per_exchange,
+        max_store_bundles=args.max_store_bundles,
+        max_store_bytes=args.max_store_bytes,
         max_summary_ids=args.max_summary_ids,
         max_inbound_exchanges=args.max_inbound_exchanges,
         contact_miss_log_interval=args.contact_miss_log_interval,

@@ -61,6 +61,20 @@ def parse_args() -> argparse.Namespace:
     )
 
     parser.add_argument(
+        "--wifi-mode",
+        default="g",
+        choices=["g", "ax2", "ax5", "ax"],
+        help="IEEE 802.11 wireless PHY mode (use ax2/ax5/ax for Wi-Fi 6).",
+    )
+
+    parser.add_argument(
+        "--channel",
+        type=int,
+        default=5,
+        help="Wireless channel number (e.g. 5 for 2.4 GHz, 36 for 5 GHz ax5, 21 for 6 GHz ax).",
+    )
+
+    parser.add_argument(
         "--clients",
         type=int,
         default=3,
@@ -375,7 +389,13 @@ def station_params(
     return params
 
 
-def add_wireless_links(net: Mininet_wifi, nodes, medium: str) -> None:
+def add_wireless_links(
+    net: Mininet_wifi,
+    nodes,
+    medium: str,
+    wifi_mode: str = "g",
+    channel: int = 5,
+) -> None:
     for node in nodes:
         intf = f"{node.name}-wlan0"
 
@@ -385,8 +405,8 @@ def add_wireless_links(net: Mininet_wifi, nodes, medium: str) -> None:
                 cls=adhoc,
                 intf=intf,
                 ssid="meshpayOffline",
-                mode="g",
-                channel=5,
+                mode=wifi_mode,
+                channel=channel,
                 ht_cap="HT40+",
             )
 
@@ -396,7 +416,8 @@ def add_wireless_links(net: Mininet_wifi, nodes, medium: str) -> None:
                 cls=mesh,
                 intf=intf,
                 ssid="meshpayOfflineMesh",
-                channel=5,
+                mode=wifi_mode,
+                channel=channel,
                 ht_cap="HT40+",
             )
 
@@ -472,8 +493,8 @@ def topology(args: argparse.Namespace) -> None:
     info("*** Configuring nodes\n")
     net.configureNodes()
 
-    info(f"*** Configuring wireless medium={args.medium}\n")
-    add_wireless_links(net, nodes, args.medium)
+    info(f"*** Configuring wireless medium={args.medium}, mode={args.wifi_mode}, channel={args.channel}\n")
+    add_wireless_links(net, nodes, args.medium, wifi_mode=args.wifi_mode, channel=args.channel)
 
     if args.plot:
         net.plotGraph(

@@ -50,6 +50,8 @@ class BundleStore:
         path: str | Path | None = None,
         *,
         max_events: int = 0,
+        max_bundles: int = 0,
+        max_bytes: int = 0,
     ) -> None:
         self.path = Path(path) if path is not None else Path("")
 
@@ -72,12 +74,15 @@ class BundleStore:
         self._bundle_order_ids: dict[str, str] = {}
 
         self.max_events = max(0, int(max_events))
+        self.max_bundles = max(0, int(max_bundles))
+        self.max_bytes = max(0, int(max_bytes))
         self.events: list[dict] = []
 
         self.new_bundle_event = threading.Event()
         self.diagnostics: dict[str, int] = {
             "bundles_saved": 0,
             "bundles_deleted": 0,
+            "capacity_drops": 0,
             "confirmation_prunes": 0,
             "events_recorded": 0,
             "events_written": 0,
@@ -101,18 +106,64 @@ class BundleStore:
 
     def save(self, bundle: Bundle) -> None:
         """Store a bundle in memory and wake exchange loops."""
+        evictions: list[dict] = []
+        rejected = False
         with self._lock:
-            self._bundles[bundle.bundle_id] = bundle
-            self._index_bundle_unlocked(bundle)
-            self.diagnostics["bundles_saved"] += 1
+            is_new = bundle.bundle_id not in self._bundles
+            if is_new and (self.max_bundles > 0 or self.max_bytes > 0):
+                self._prune_expired_unlocked()
+                while self._bundles and (
+                    (self.max_bundles > 0 and len(self._bundles) >= self.max_bundles)
+                    or (
+                        self.max_bytes > 0
+                        and sum(b.size_bytes for b in self._bundles.values()) + bundle.size_bytes
+                        > self.max_bytes
+                    )
+                ):
+                    victim = min(
+                        self._bundles.values(),
+                        key=lambda b: (0 if len(b.hops) > 1 else 1, b.created_at, b.bundle_id),
+                    )
+                    self._bundles.pop(victim.bundle_id, None)
+                    self._bundle_order_ids.pop(victim.bundle_id, None)
+                    self.diagnostics["bundles_deleted"] += 1
+                    self.diagnostics["capacity_drops"] += 1
+                    evictions.append({
+                        "event": "buffer_capacity_drop",
+                        "evicted_bundle_id": victim.bundle_id,
+                        "incoming_bundle_id": bundle.bundle_id,
+                        "stored_bundles": len(self._bundles),
+                    })
+                if (
+                    not self._bundles
+                    and self.max_bytes > 0
+                    and bundle.size_bytes > self.max_bytes
+                    and self.max_bundles == 0
+                ):
+                    self.diagnostics["capacity_drops"] += 1
+                    evictions.append({
+                        "event": "buffer_capacity_drop",
+                        "evicted_bundle_id": bundle.bundle_id,
+                        "incoming_bundle_id": bundle.bundle_id,
+                        "stored_bundles": 0,
+                    })
+                    rejected = True
 
-            if self._payload_type(bundle) == "confirmation_order":
-                order_id = self._order_id_for_bundle(bundle)
-                if order_id:
-                    self._confirmed_order_ids.add(order_id)
-                    self._prune_by_order_id_unlocked(order_id)
+            if not rejected:
+                self._bundles[bundle.bundle_id] = bundle
+                self._index_bundle_unlocked(bundle)
+                self.diagnostics["bundles_saved"] += 1
 
-        self.new_bundle_event.set()
+                if self._payload_type(bundle) == "confirmation_order":
+                    order_id = self._order_id_for_bundle(bundle)
+                    if order_id:
+                        self._confirmed_order_ids.add(order_id)
+                        self._prune_by_order_id_unlocked(order_id)
+
+        for event in evictions:
+            self.record_event(event)
+        if not rejected:
+            self.new_bundle_event.set()
 
     def load(self, bundle_id: str) -> Optional[Bundle]:
         with self._lock:

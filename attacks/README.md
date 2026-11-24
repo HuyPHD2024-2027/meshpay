@@ -2,6 +2,12 @@
 
 All commands run from the **repo root**. Requires `sudo` (Mininet-WiFi).
 
+## Key Modules
+
+* **[`relay_policy.py`](relay_policy.py)**: Transit-only DTN relay fault policies (`drop_all`, `drop_transfer_order`, `drop_signed_transfer_order`, `probabilistic_drop`, `delay`).
+* **[`controller.py`](controller.py)** & **[`lifecycle.py`](lifecycle.py)**: Pre-/during-/post-attack (`tpre` / `tatk` / `tpost`) scheduling and teardown orchestration.
+* **[`authority_isolation.py`](authority_isolation.py)**, **[`packet_loss.py`](packet_loss.py)**, **[`targeted_load.py`](targeted_load.py)**, **[`actor_targeting.py`](actor_targeting.py)**: Individual attack injectors and centrality/target-selection strategies.
+
 ---
 
 ## Authority isolation — weighted quorum evaluation

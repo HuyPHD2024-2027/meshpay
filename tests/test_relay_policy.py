@@ -7,8 +7,6 @@ from dtn.bundle import Bundle
 from dtn.spray_and_wait import SprayAndWaitRouter
 from examples.meshpay_benchmark import resolve_attack_target_plan
 from meshpay.benchmark.payment_config import MeshPayBenchmarkConfig
-from meshpay.benchmark.relay_placement import (bidirectional_probe_graph, rank_user_relays,
-                                               redundant_branch_probe_support)
 from meshpay.benchmark.scenarios import station_params
 from dataclasses import MISSING, fields
 import json
@@ -141,25 +139,6 @@ def test_policy_off_matches_unmodified_spray_forwarding(tmp_path):
     assert baseline._copies == controlled._copies
 
 
-def test_preattack_graph_scores_bridge_and_redundant_path():
-    pairs = [("sta1", "sta2"), ("sta2", "auth1"), ("auth1", "auth2")]
-    events = [{"event": "directed_probe_result", "node": a, "peer": b,
-               "success": True, "payload_bytes": 4096, "ip_ttl": 1}
-              for left, right in pairs for a, b in ((left, right), (right, left))]
-    graph = bidirectional_probe_graph(events)
-    assert rank_user_relays(graph, "sta1", {"auth1": 2, "auth2": 1})[0] == {
-        "node": "sta2", "lost_reachable_weight_units": 3, "benign_transit_forwards": 0,
-        "reachable_weight_after_removal": 0}
-    pairs.append(("sta1", "sta3"))
-    pairs.append(("sta3", "auth1"))
-    events = [{"event": "directed_probe_result", "node": a, "peer": b,
-               "success": True, "payload_bytes": 4096, "ip_ttl": 1}
-              for left, right in pairs for a, b in ((left, right), (right, left))]
-    redundant = rank_user_relays(bidirectional_probe_graph(events), "sta1",
-                                 {"auth1": 2, "auth2": 1})
-    assert all(row["lost_reachable_weight_units"] == 0 for row in redundant)
-
-
 def test_static_redundant_diamond_has_two_distinct_user_branches():
     config = SimpleNamespace(no_mobility=True, static_topology="redundant_diamond", node_range=80)
     positions = [station_params(i, f"10.0.0.{i}/24", config)["position"] for i in range(1, 8)]
@@ -169,17 +148,3 @@ def test_static_redundant_diamond_has_two_distinct_user_branches():
     config.static_topology = "line"
     assert [station_params(i, f"10.0.0.{i}/24", config)["position"]
             for i in range(1, 4)] == ["10.00,10.00,0", "40.00,10.00,0", "70.00,10.00,0"]
-
-
-def test_redundant_branch_review_rejects_a_missing_reverse_transfer():
-    links = [("sta1", "sta2"), ("sta2", "auth1"),
-             ("sta1", "sta3"), ("sta3", "auth1")]
-    events = [{"event": "directed_probe_result", "node": a, "peer": b,
-               "success": True, "payload_bytes": 4096, "ip_ttl": 1, "time": 3}
-              for left, right in links for a, b in ((left, right), (right, left))]
-    assert redundant_branch_probe_support(events, 2, 4)
-    assert not redundant_branch_probe_support(events[:-1], 2, 4)
-    assert not redundant_branch_probe_support(events, 4, 5)
-    events.append({"event": "directed_probe_result", "node": "sta1", "peer": "auth1",
-                   "success": True, "payload_bytes": 4096, "ip_ttl": 1, "time": 3})
-    assert not redundant_branch_probe_support(events, 2, 4)

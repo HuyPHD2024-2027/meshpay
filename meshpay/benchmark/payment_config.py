@@ -13,6 +13,16 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 ROUTER_FILES = {name: ROOT_DIR / 'dtn' / filename for name, filename in {
     'epidemic': 'epidemic.py', 'spray-and-wait': 'spray_and_wait.py', 'prophet': 'prophet.py',
 }.items()}
+VALID_WIFI_MODES = ("g", "ax2", "ax5", "ax")
+
+
+def default_channel_for_wifi_mode(wifi_mode: str) -> int:
+    """Return the default regulatory-valid channel for *wifi_mode*."""
+    if wifi_mode == "ax5":
+        return 36
+    if wifi_mode == "ax":
+        return 21
+    return 5
 
 @dataclass(frozen=True)
 class MeshPayBenchmarkConfig:
@@ -75,6 +85,14 @@ class MeshPayBenchmarkConfig:
     relay_targets: tuple[str, ...] | None = None
     static_topology: str = "line"
     propagation_exp: float = 3.2
+    max_bundles_per_exchange: int = 64
+    max_bytes_per_exchange: int = 1048576
+    max_store_bundles: int = 0
+    max_store_bytes: int = 0
+    mobility_profile: str = "uniform"
+    wifi_mode: str = "g"
+    channel: int = 5
+    bw_mhz: int = 20
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -88,6 +106,35 @@ class MeshPayBenchmarkConfig:
         if (not math.isfinite(self.propagation_exp)
                 or not 2.0 <= self.propagation_exp <= 6.0):
             raise ValueError("--propagation-exp must be finite and in [2, 6]")
+        if self.max_bundles_per_exchange < 1:
+            raise ValueError("--max-bundles-per-exchange must be >= 1")
+        if self.max_bytes_per_exchange < 1024:
+            raise ValueError("--max-bytes-per-exchange must be >= 1024")
+        if self.max_store_bundles < 0:
+            raise ValueError("--max-store-bundles must be >= 0")
+        if self.max_store_bytes < 0:
+            raise ValueError("--max-store-bytes must be >= 0")
+        if self.mobility_profile not in {
+            "uniform",
+            "mixed_bimodal",
+            "static_auth_mobile_client",
+            "fast_auth_slow_client",
+        }:
+            raise ValueError("--mobility-profile unsupported")
+        if self.wifi_mode not in VALID_WIFI_MODES:
+            raise ValueError("--wifi-mode must be one of: g, ax2, ax5, ax")
+        if self.bw_mhz not in {20, 40, 80}:
+            raise ValueError("--bw-mhz must be one of: 20, 40, 80")
+        if self.channel <= 0:
+            raise ValueError(f"--channel {self.channel} is not valid for --wifi-mode {self.wifi_mode}")
+        from mn_wifi.frequency import Frequency
+        if Frequency(self.wifi_mode, self.channel).freq is None:
+            raise ValueError(f"--channel {self.channel} is not valid for --wifi-mode {self.wifi_mode}")
+        if self.wifi_mode == "ax" and self.medium == "adhoc":
+            raise ValueError(
+                "--wifi-mode ax (6 GHz) is not supported with --medium adhoc (IBSS); "
+                "use --wifi-mode ax5 --channel 36 or --wifi-mode ax2"
+            )
         from attacks.relay_policy import RelayPolicyConfig
         RelayPolicyConfig(self.relay_policy, self.relay_probability, self.relay_delay_s, self.seed)
         if self.attack == "relay" and self.relay_policy == "honest":
@@ -109,6 +156,10 @@ class MeshPayBenchmarkConfig:
         from meshpay.benchmark.scenarios import STATIC_TOPOLOGIES
         if self.static_topology not in STATIC_TOPOLOGIES:
             raise ValueError("unsupported --static-topology")
+        if self.static_topology == "c1_bridge_5" and (
+                not self.no_mobility or self.clients != 2 or self.authorities != 3
+                or self.medium != "adhoc"):
+            raise ValueError("c1_bridge_5 requires static ad-hoc mode, two clients and three authorities")
         if self.static_topology == "compact_grid_25" and (
                 not self.no_mobility or self.clients != 21 or self.authorities != 4
                 or self.medium != "adhoc" or self.area_width < 120 or self.area_height < 120):

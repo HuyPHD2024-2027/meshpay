@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import MISSING, fields
 from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
@@ -10,6 +11,8 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
 def write_new_json(path: Path, value: dict) -> None:
@@ -26,7 +29,7 @@ def reserve_run(run_dir: Path, config: dict, *, root: Path, baseline_id: str, co
     config = json.loads(canonical)
     root = Path(root)
     source_hashes = {}
-    for directory in ("dtn", "attacks", "meshpay", "examples", "scripts"):
+    for directory in ("dtn", "attacks", "meshpay", "examples", "scripts", "analysis", "experiments"):
         for path in sorted((root / directory).rglob("*.py")):
             if not path.is_symlink():
                 source_hashes[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -72,3 +75,38 @@ def reserve_run(run_dir: Path, config: dict, *, root: Path, baseline_id: str, co
 def output_hashes(run_dir: Path) -> dict[str, str]:
     return {str(path.relative_to(run_dir)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted(Path(run_dir).rglob("*")) if path.is_file() and not path.is_symlink()}
+
+
+def replay_command(baseline_config: dict, run_dir: Path) -> list[str]:
+    """Replay resolved legacy fields, with cleanup disabled in the reserved run."""
+    from meshpay.benchmark.payment_config import MeshPayBenchmarkConfig
+
+    command = [sys.executable, str(ROOT_DIR / "examples/meshpay_benchmark.py")]
+    bool_flags = {"no_mobility": "--no-mobility", "plot": "--plot", "keep_debug_logs": "--keep-debug-logs"}
+    for field in fields(MeshPayBenchmarkConfig):
+        name = field.name
+        if name in {"log_dir", "clean", "run_fingerprint"}:
+            continue
+        value = baseline_config.get(name, field.default if field.default is not MISSING else None)
+        if name in bool_flags:
+            if value:
+                command.append(bool_flags[name])
+        elif value is not None:
+            command.extend(["--" + name.replace("_", "-"),
+                            ",".join(map(str, value)) if isinstance(value, (tuple, list)) else str(value)])
+    command.extend(["--no-clean", "--log-dir", str(run_dir)])
+    return command
+
+
+def failure_reason(exit_code: int | None, launcher_error: str | None, console_log: Path) -> str | None:
+    """Surface worker failures as well as launch/timeout errors in run_status."""
+    if launcher_error:
+        return launcher_error
+    if exit_code == 0:
+        return None
+    try:
+        lines = console_log.read_text(encoding="utf-8", errors="replace").splitlines()
+        detail = next((line.strip() for line in reversed(lines) if line.strip()), "no console output")
+    except OSError:
+        detail = "console output unavailable"
+    return f"benchmark exited with code {exit_code}: {detail[:1000]}"

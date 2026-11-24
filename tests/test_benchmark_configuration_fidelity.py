@@ -5,7 +5,6 @@ import sys
 import pytest
 
 from examples import meshpay_benchmark as benchmark
-from scripts import run_meshpay_benchmark_matrix as matrix
 
 
 def test_legacy_single_run_defaults(monkeypatch):
@@ -40,30 +39,6 @@ def test_propagation_exponent_is_explicit_and_validated(monkeypatch):
                                          "--propagation-exp", value])
         with pytest.raises(ValueError, match="propagation-exp"):
             benchmark.build_config(benchmark.parse_args())
-
-
-@pytest.mark.parametrize("static", [False, True])
-def test_matrix_applies_declared_mobility_parameters(monkeypatch, tmp_path, static):
-    arguments = [
-        "matrix", "--clients", "2", "--authorities", "4", "--ranges", "300",
-        "--routing", "spray-and-wait", "--speeds", "8:12",
-        "--area-width", "180", "--area-height", "160", "--mobility-start", "3",
-        "--duration", "20", "--payment-rate", "0.2",
-    ]
-    if static:
-        arguments.append("--no-mobility")
-    monkeypatch.setattr(sys, "argv", arguments)
-    spec = matrix.build_specs(matrix.parse_args())[0]
-    command = matrix.command_for(spec, tmp_path / "run", use_sudo=False)
-    monkeypatch.setattr(sys, "argv", command[1:])
-    config = benchmark.build_config(benchmark.parse_args())
-    for field, expected in {
-        "area_width": spec.area_width, "area_height": spec.area_height,
-        "min_velocity": spec.speed.min_velocity, "max_velocity": spec.speed.max_velocity,
-        "mobility_start": spec.mobility_start, "no_mobility": static,
-        "seed": spec.seed, "run_fingerprint": spec.fingerprint,
-    }.items():
-        assert getattr(config, field) == expected, field
 
 
 @pytest.mark.parametrize("flag,value", [

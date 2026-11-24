@@ -335,10 +335,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--run-fingerprint", default=None, help=argparse.SUPPRESS)
 
     parser.add_argument("--trace", action="store_true", help="Write explicit observational protocol/transport traces.")
-    parser.add_argument("--trace-kernel-radio", action="store_true", help="Sample applied kernel radio/peer/mesh-path state; requires --trace.")
-    parser.add_argument("--trace-directed-probes", action="store_true", help="Sample direct TTL=1 transfers in ad-hoc mode; requires --trace.")
-    parser.add_argument("--trace-radio-frames", action="store_true",
-                        help="Capture inbound raw wireless frames per station; requires --trace.")
     parser.add_argument("--relay-policy", choices=["honest", "drop_all", "drop_transfer_order", "drop_signed_transfer_order", "probabilistic_drop", "delay"], default="honest")
     parser.add_argument("--relay-probability", type=float, default=0.0)
     parser.add_argument("--relay-delay-s", type=float, default=0.0)
@@ -346,6 +342,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--static-topology", choices=STATIC_TOPOLOGIES, default="line")
     parser.add_argument("--propagation-exp", type=float, default=3.2,
                         help="Log-normal path-loss exponent; default 3.2. Calibrate against observed one-hop transfers.")
+    parser.add_argument("--max-bundles-per-exchange", type=int, default=dtn_config.DEFAULT_MAX_BUNDLES_PER_EXCHANGE)
+    parser.add_argument("--max-bytes-per-exchange", type=int, default=dtn_config.DEFAULT_MAX_BYTES_PER_EXCHANGE)
+    parser.add_argument("--max-store-bundles", type=int, default=0)
+    parser.add_argument("--max-store-bytes", type=int, default=0)
+    parser.add_argument(
+        "--mobility-profile",
+        choices=["uniform", "mixed_bimodal", "static_auth_mobile_client", "fast_auth_slow_client"],
+        default="uniform",
+    )
     return parser.parse_args()
 
 
@@ -437,6 +442,11 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
                        if args.relay_targets is not None else None),
         static_topology=args.static_topology,
         propagation_exp=args.propagation_exp,
+        max_bundles_per_exchange=args.max_bundles_per_exchange,
+        max_bytes_per_exchange=args.max_bytes_per_exchange,
+        max_store_bundles=args.max_store_bundles,
+        max_store_bytes=args.max_store_bytes,
+        mobility_profile=args.mobility_profile,
     )
 
     config.validate()
@@ -920,14 +930,7 @@ def _restore_env(previous: dict[str, str | None]) -> None:
             os.environ[name] = value
 
 
-def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False, trace_kernel_radio: bool = False,
-             trace_directed_probes: bool = False, trace_radio_frames: bool = False) -> None:
-    if trace_kernel_radio and not trace_enabled:
-        raise ValueError("kernel radio tracing requires --trace")
-    if trace_directed_probes and (not trace_enabled or config.medium != "adhoc"):
-        raise ValueError("directed probes require --trace and --medium adhoc")
-    if trace_radio_frames and not trace_enabled:
-        raise ValueError("radio frame capture requires --trace")
+def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> None:
     router_file = router_file_for(config.routing)
     prepare_log_dir(config)
     byzantine_metadata = resolve_byzantine_metadata(config)
@@ -941,13 +944,9 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False, tra
             "contact_layer": "transport", "physical_one_hop_verified": False,
             "transport_payload_goodput_schema_version": 1,
             "protocol_hop_trace_schema_version": 1,
-            "kernel_radio_enabled": trace_kernel_radio,
-            "directed_probes_enabled": trace_directed_probes,
-            "radio_frame_capture_enabled": trace_radio_frames,
-            "radio_frame_capture_basis": "inbound_tcpdump_pcap",
-            "directed_probe_size_bytes": 4096 if trace_directed_probes else None,
-            "directed_probe_interval_s": 15 if trace_directed_probes else None,
-            "kernel_radio_min_interval_s": max(5, config.network_sample_interval),
+            "kernel_radio_enabled": False,
+            "directed_probes_enabled": False,
+            "radio_frame_capture_enabled": False,
             "requested_radio": {"channel": 5, "ssid": "meshpayOfflineBenchMesh" if config.medium == "mesh" else "meshpayOfflineBench",
                                 "medium": config.medium},
         })
@@ -971,9 +970,10 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False, tra
         trace_dir=config.log_dir / "traces" if trace_enabled else None,
         trace_seed=config.seed, trace_scenario_id=config.log_dir.name,
         trace_sample_interval=config.network_sample_interval,
-        trace_kernel_radio=trace_kernel_radio,
-        trace_directed_probes=trace_directed_probes,
-        trace_radio_frames=trace_radio_frames,
+        max_bundles_per_exchange=config.max_bundles_per_exchange,
+        max_bytes_per_exchange=config.max_bytes_per_exchange,
+        max_store_bundles=config.max_store_bundles,
+        max_store_bytes=config.max_store_bytes,
     )
 
     attack_controller = None
@@ -1158,9 +1158,7 @@ def main() -> None:
     args = parse_args()
     config = build_config(args)
 
-    topology(config, trace_enabled=args.trace, trace_kernel_radio=args.trace_kernel_radio,
-             trace_directed_probes=args.trace_directed_probes,
-             trace_radio_frames=args.trace_radio_frames)
+    topology(config, trace_enabled=args.trace)
 
 
 if __name__ == "__main__":
