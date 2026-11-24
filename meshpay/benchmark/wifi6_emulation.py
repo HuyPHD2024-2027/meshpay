@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+import functools
 import math
+import os
 from pathlib import Path
 import re
+import subprocess
 import time
-from typing import Tuple
+from typing import Iterator, Tuple
 
 import pkg_resources
 from mininet.log import info
@@ -128,6 +132,7 @@ def pin_wifi6_bitrates(nodes: list, cfg: WiFi6EmulationConfig) -> None:
                 [
                     f"iw dev {iface} set bitrates he-mcs-5 1:{cfg.mcs}",
                     f"iw dev {iface} set bitrates ht-mcs-5 {cfg.mcs}",
+                    f"iw dev {iface} set bitrates legacy-5 54",
                 ]
                 if he_supported
                 else [
@@ -203,6 +208,44 @@ def compute_node_positions(cfg: WiFi6EmulationConfig) -> list[tuple[str, str]]:
 def hostapd_supports_80211ax() -> bool:
     """Return True if the system hostapd binary supports ``ieee80211ax=1``."""
     return hostapd_supports_option("ieee80211ax")
+
+
+@functools.lru_cache(maxsize=1)
+def wmediumd_supports_wifi6_ax5() -> bool:
+    """Return True if the installed wmediumd binary includes the ``+wifi6-ax5`` timing patch."""
+    try:
+        proc = subprocess.run(
+            ["wmediumd", "-V"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=5,
+        )
+        return "+wifi6-ax5" in (proc.stdout or "")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+@contextmanager
+def wmediumd_wifi6_env(wifi_mode: str, bw_mhz: int = 20, mcs: int = 7) -> Iterator[None]:
+    """Set or clear opt-in ``WMEDIUMD_WIFI6_AX5`` environment variables while launching wmediumd."""
+    keys = ("WMEDIUMD_WIFI6_AX5", "WMEDIUMD_WIFI6_BW_MHZ", "WMEDIUMD_WIFI6_MCS")
+    previous = {k: os.environ.get(k) for k in keys}
+    try:
+        if wifi_mode == "ax5":
+            os.environ["WMEDIUMD_WIFI6_AX5"] = "1"
+            os.environ["WMEDIUMD_WIFI6_BW_MHZ"] = str(bw_mhz)
+            os.environ["WMEDIUMD_WIFI6_MCS"] = str(mcs)
+        else:
+            for k in keys:
+                os.environ.pop(k, None)
+        yield
+    finally:
+        for k, prev_val in previous.items():
+            if prev_val is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev_val
 
 
 def _target_freq_mhz(wifi_mode: str, channel: int) -> int | None:
@@ -350,32 +393,33 @@ def create_wifi6_network(cfg: WiFi6EmulationConfig) -> Tuple[Mininet_wifi, list]
             exp=cfg.propagation_exp,
             variance=cfg.shadowing_variance,
         )
-        net.configureNodes()
+        with wmediumd_wifi6_env(cfg.wifi_mode, bw_mhz=cfg.bw_mhz, mcs=cfg.mcs):
+            net.configureNodes()
 
-        if cfg.topology == "softap_p2p":
-            # sta2 acts as P2P Group Owner / Soft-AP (hostapd with ieee80211ax=1 when supported)
-            go_node = next(n for n in nodes if n.name == "sta2")
-            go_node.setMasterMode(
-                intf=f"{go_node.name}-wlan0",
-                ssid=cfg.ssid,
-                channel=str(cfg.channel),
-                mode=cfg.wifi_mode,
-            )
-        else:
-            ht_cap = "HT40+" if cfg.bw_mhz >= 40 else ""
-            for node in nodes:
-                kwargs = {
-                    "cls": adhoc,
-                    "intf": f"{node.name}-wlan0",
-                    "ssid": cfg.ssid,
-                    "mode": cfg.wifi_mode,
-                    "channel": cfg.channel,
-                }
-                if ht_cap:
-                    kwargs["ht_cap"] = ht_cap
-                net.addLink(node, **kwargs)
+            if cfg.topology == "softap_p2p":
+                # sta2 acts as P2P Group Owner / Soft-AP (hostapd with ieee80211ax=1 when supported)
+                go_node = next(n for n in nodes if n.name == "sta2")
+                go_node.setMasterMode(
+                    intf=f"{go_node.name}-wlan0",
+                    ssid=cfg.ssid,
+                    channel=str(cfg.channel),
+                    mode=cfg.wifi_mode,
+                )
+            else:
+                ht_cap = "HT40+" if cfg.bw_mhz >= 40 else ""
+                for node in nodes:
+                    kwargs = {
+                        "cls": adhoc,
+                        "intf": f"{node.name}-wlan0",
+                        "ssid": cfg.ssid,
+                        "mode": cfg.wifi_mode,
+                        "channel": cfg.channel,
+                    }
+                    if ht_cap:
+                        kwargs["ht_cap"] = ht_cap
+                    net.addLink(node, **kwargs)
 
-        net.build()
+            net.build()
 
         if cfg.topology == "softap_p2p":
             for node in nodes:

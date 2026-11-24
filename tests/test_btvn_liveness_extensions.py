@@ -221,3 +221,155 @@ def test_standalone_btvn_plotting_extracts_weight_curve(tmp_path):
     assert curve[grid_t.index(4.0)] == pytest.approx(0.0)
     assert curve[grid_t.index(6.0)] == pytest.approx(0.25)
     assert curve[grid_t.index(10.0)] == pytest.approx(0.75)
+
+
+def test_benchmark_cli_wifi_mode_defaults_and_validation(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys, "argv", ["benchmark", "--routing", "spray-and-wait", "--log-dir", str(tmp_path)]
+    )
+    legacy_cfg = benchmark.build_config(benchmark.parse_args())
+    assert (legacy_cfg.wifi_mode, legacy_cfg.channel, legacy_cfg.bw_mhz) == ("g", 5, 20)
+    legacy_params = station_params(1, "10.0.0.1/24", legacy_cfg)
+    assert "mode" not in legacy_params and "channel" not in legacy_params
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["benchmark", "--routing", "spray-and-wait", "--wifi-mode", "ax5", "--log-dir", str(tmp_path)],
+    )
+    ax5_cfg = benchmark.build_config(benchmark.parse_args())
+    assert (ax5_cfg.wifi_mode, ax5_cfg.channel, ax5_cfg.bw_mhz) == ("ax5", 36, 20)
+    ax5_params = station_params(1, "10.0.0.1/24", ax5_cfg)
+    assert ax5_params["mode"] == "ax5" and ax5_params["channel"] == 36
+
+    # Invalid 2.4 GHz channel 5 under 5 GHz ax5 must fail validation
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark", "--routing", "spray-and-wait",
+            "--wifi-mode", "ax5", "--channel", "5", "--log-dir", str(tmp_path),
+        ],
+    )
+    with pytest.raises(ValueError, match="channel 5"):
+        benchmark.build_config(benchmark.parse_args())
+
+    # 6 GHz ax is unsupported in IBSS ad-hoc mode
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark", "--routing", "spray-and-wait",
+            "--medium", "adhoc", "--wifi-mode", "ax", "--log-dir", str(tmp_path),
+        ],
+    )
+    with pytest.raises(ValueError, match="adhoc"):
+        benchmark.build_config(benchmark.parse_args())
+
+
+def test_scenarios_ax5_passes_mode_channel_ht20_and_calibrates_after_build(monkeypatch, tmp_path):
+    from meshpay.benchmark import scenarios
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "benchmark", "--routing", "spray-and-wait", "--medium", "adhoc",
+            "--wifi-mode", "ax5", "--no-mobility", "--log-dir", str(tmp_path),
+        ],
+    )
+    cfg = benchmark.build_config(benchmark.parse_args())
+    calls: list[tuple[str, object]] = []
+
+    class FakeNet:
+        def __init__(self, **kwargs):
+            calls.append(("new", kwargs))
+
+        def setPropagationModel(self, **kwargs):
+            calls.append(("propagation", kwargs))
+
+        def configureNodes(self):
+            calls.append(("configure", {}))
+
+        def addLink(self, node, **kwargs):
+            calls.append(("addLink", (node.name, kwargs)))
+
+        def build(self):
+            calls.append(("build", {}))
+
+    sta1 = type("FakeNode", (), {"name": "sta1", "wintfs": {0: type("I", (), {"name": "sta1-wlan0", "txpower": 22})()}})()
+    auth1 = type("FakeNode", (), {"name": "auth1", "wintfs": {0: type("I", (), {"name": "auth1-wlan0", "txpower": 22})()}})()
+
+    monkeypatch.setattr(scenarios, "Mininet_wifi", FakeNet)
+    monkeypatch.setattr(scenarios, "create_meshpay_nodes", lambda *args: ([sta1], [auth1]))
+    monkeypatch.setattr(scenarios, "configure_mobility", lambda *args: calls.append(("mobility", {})))
+    monkeypatch.setattr(
+        scenarios,
+        "apply_wifi6_station_calibration",
+        lambda nodes, **kwargs: calls.append(("calibrate", ([n.name for n in nodes], kwargs))),
+    )
+
+    scenarios.create_wireless_network(cfg, {})
+    link_calls = [c[1] for c in calls if c[0] == "addLink"]
+    assert len(link_calls) == 2
+    assert link_calls[0][1]["mode"] == "ax5"
+    assert link_calls[0][1]["channel"] == 36
+    assert link_calls[0][1]["ht_cap"] == "HT20"
+    assert [c[0] for c in calls[-2:]] == ["build", "calibrate"]
+    assert calls[-1][1] == (["sta1", "auth1"], {"wifi_mode": "ax5", "channel": 36, "bw_mhz": 20})
+
+
+def test_btvn_suite_dry_run_defaults_to_ax5_and_supports_legacy_g():
+    root = Path(__file__).resolve().parents[1]
+    proc_ax5 = subprocess.run(
+        [sys.executable, str(root / "experiments/run_btvn_liveness_suite.py"),
+         "--dry-run", "--campaign", "M", "--seeds", "20"],
+        cwd=root, capture_output=True, text=True, check=True,
+    )
+    payload_ax5 = json.loads(proc_ax5.stdout)
+    assert payload_ax5["wifi_mode"] == "ax5"
+    assert payload_ax5["channel"] == 36
+    assert payload_ax5["bw_mhz"] == 20
+    assert payload_ax5["output_root"].endswith("results/btvn_suite_ax5")
+    assert "--wifi-mode ax5 --channel 36 --bw-mhz 20" in payload_ax5["runs"][0]["command"]
+
+    proc_g = subprocess.run(
+        [sys.executable, str(root / "experiments/run_btvn_liveness_suite.py"),
+         "--dry-run", "--campaign", "M", "--seeds", "20", "--wifi-mode", "g"],
+        cwd=root, capture_output=True, text=True, check=True,
+    )
+    payload_g = json.loads(proc_g.stdout)
+    assert payload_g["wifi_mode"] == "g"
+    assert payload_g["channel"] == 5
+    assert payload_g["output_root"].endswith("results/btvn_suite")
+    assert "--wifi-mode g --channel 5 --bw-mhz 20" in payload_g["runs"][0]["command"]
+
+
+def test_apply_wifi6_station_calibration_uses_active_wintf_name(monkeypatch):
+    import meshpay.benchmark.wifi6_emulation as w6
+
+    monkeypatch.setattr(w6, "hostapd_supports_80211ax", lambda: False)
+    cmds: list[tuple[str, str]] = []
+
+    class DummyNode:
+        def __init__(self, name: str, iface_name: str) -> None:
+            self.name = name
+            self.wintfs = {0: type("Intf", (), {"name": iface_name})()}
+
+        def cmd(self, command: str) -> str:
+            cmds.append((self.name, command))
+            return "0\n"
+
+    w6.apply_wifi6_station_calibration(
+        [DummyNode("sta1", "sta1-mp0"), DummyNode("auth1", "auth1-wlan0")],
+        wifi_mode="ax5",
+        channel=36,
+        bw_mhz=20,
+    )
+    tc_cmds = [c for _, c in cmds if "tc qdisc replace" in c]
+    iw_cmds = [c for _, c in cmds if "set bitrates" in c]
+    assert len(tc_cmds) == 2
+    assert "dev sta1-mp0" in tc_cmds[0] and "tbf rate 86.03mbit" in tc_cmds[0]
+    assert all("netem delay" not in c for c in tc_cmds)
+    assert "dev sta1-mp0 set bitrates legacy-5 54 ht-mcs-5 7" in iw_cmds[0]
+    assert "dev auth1-wlan0 set bitrates legacy-5 54 ht-mcs-5 7" in iw_cmds[1]

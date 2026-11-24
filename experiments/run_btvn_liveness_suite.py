@@ -35,7 +35,11 @@ if str(ROOT) not in sys.path:
 
 from dtn.tracing import read_traces
 from experiments.storage_manager import cleanup_completed_run, disk_state
-from meshpay.benchmark.payment_config import MeshPayBenchmarkConfig
+from meshpay.benchmark.payment_config import (
+    MeshPayBenchmarkConfig,
+    VALID_WIFI_MODES,
+    default_channel_for_wifi_mode,
+)
 from meshpay.benchmark.run_artifacts import (
     failure_reason,
     output_hashes,
@@ -442,8 +446,12 @@ def build_benchmark_config(
     *,
     relay_targets: list[str] | None = None,
     byzantine_config_path: Path | None = None,
+    wifi_mode: str = "ax5",
+    channel: int | None = None,
+    bw_mhz: int = 20,
 ) -> MeshPayBenchmarkConfig:
     """Build and validate a MeshPayBenchmarkConfig for a BtvnCaseSpec."""
+    resolved_channel = channel if channel is not None else default_channel_for_wifi_mode(wifi_mode)
     values = {field.name: baseline_config[field.name] for field in fields(MeshPayBenchmarkConfig)
               if field.name in baseline_config}
     target_payments = math.ceil(spec.payment_rate * spec.duration)
@@ -451,6 +459,9 @@ def build_benchmark_config(
     values.update(
         routing="spray-and-wait",
         medium="adhoc",
+        wifi_mode=wifi_mode,
+        channel=resolved_channel,
+        bw_mhz=bw_mhz,
         clients=spec.clients,
         authorities=spec.authorities,
         accounts_per_station=accounts_per_station,
@@ -817,6 +828,9 @@ def execute_case(
     baseline_config: dict[str, Any],
     *,
     skip_existing: bool = True,
+    wifi_mode: str = "ax5",
+    channel: int | None = None,
+    bw_mhz: int = 20,
 ) -> dict[str, Any]:
     run_dir = output_root / spec.campaign.lower() / f"{spec.case_id}_seed{seed}"
     if skip_existing and (_case_passed(run_dir) or _try_recover_completed_run(run_dir, spec, seed)):
@@ -853,6 +867,7 @@ def execute_case(
         config = build_benchmark_config(
             baseline_config, spec, run_dir, seed,
             relay_targets=relay_targets, byzantine_config_path=staged_plan_path,
+            wifi_mode=wifi_mode, channel=channel, bw_mhz=bw_mhz,
         )
         command = replay_command(config.to_dict(), run_dir) + ["--trace"]
         reserve_run(
@@ -912,13 +927,31 @@ def load_baseline_config(path: Path) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
-    parser.add_argument("--output-root", type=Path, default=ROOT / "results/btvn_suite")
+    parser.add_argument(
+        "--output-root",
+        type=Path,
+        default=None,
+        help="Suite output directory (default: results/btvn_suite_<wifi_mode>, or results/btvn_suite for g).",
+    )
     parser.add_argument("--campaign", choices=("all", "M", "C", "B", "X", "S"), default="all")
     parser.add_argument("--seeds", type=int, nargs="+", default=[20, 21, 22])
     parser.add_argument("--cases", nargs="*", default=None, help="Optional subset of case_id values")
+    parser.add_argument("--wifi-mode", choices=list(VALID_WIFI_MODES), default="ax5")
+    parser.add_argument("--channel", type=int, default=None)
+    parser.add_argument("--bw-mhz", type=int, choices=[20, 40, 80], default=20)
     parser.add_argument("--force", action="store_true", help="Re-run even if passing result exists")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+
+    resolved_channel = (
+        args.channel if args.channel is not None else default_channel_for_wifi_mode(args.wifi_mode)
+    )
+    default_out = (
+        ROOT / "results/btvn_suite"
+        if args.wifi_mode == "g"
+        else ROOT / f"results/btvn_suite_{args.wifi_mode}"
+    )
+    output_root = (args.output_root if args.output_root is not None else default_out).resolve()
 
     all_specs = build_campaign_specs()
     selected = [
@@ -927,7 +960,6 @@ def main() -> int:
         and (args.cases is None or spec.case_id in set(args.cases))
     ]
     baseline_config = load_baseline_config(args.baseline.resolve())
-    output_root = args.output_root.resolve()
 
     if args.dry_run:
         plan_rows = []
@@ -935,7 +967,13 @@ def main() -> int:
             for spec in selected:
                 run_dir = output_root / spec.campaign.lower() / f"{spec.case_id}_seed{seed}"
                 sample_targets = [f"sta{i}" for i in range(1, spec.relay_count + 1)] if spec.attack == "relay" else []
-                cfg = build_benchmark_config(baseline_config, spec, run_dir, seed, relay_targets=sample_targets)
+                cfg = build_benchmark_config(
+                    baseline_config, spec, run_dir, seed,
+                    relay_targets=sample_targets,
+                    wifi_mode=args.wifi_mode,
+                    channel=resolved_channel,
+                    bw_mhz=args.bw_mhz,
+                )
                 cmd = replay_command(cfg.to_dict(), run_dir) + ["--trace"]
                 plan_rows.append({
                     "campaign": spec.campaign,
@@ -946,11 +984,16 @@ def main() -> int:
                     "authorities": spec.authorities,
                     "run_dir": str(run_dir),
                     "command_preview": " ".join(cmd[:12]) + " ...",
+                    "command": " ".join(cmd),
                 })
         print(json.dumps({
             "total_runs": len(plan_rows),
             "campaigns": sorted({r["campaign"] for r in plan_rows}),
             "seeds": args.seeds,
+            "wifi_mode": args.wifi_mode,
+            "channel": resolved_channel,
+            "bw_mhz": args.bw_mhz,
+            "output_root": str(output_root),
             "disk": disk_state(ROOT).__dict__,
             "memory_available_bytes": memory_available_bytes(),
             "runs": plan_rows,
@@ -964,7 +1007,9 @@ def main() -> int:
     total_runs = len(selected) * len(args.seeds)
     print(
         f"=== MeshPay BTVN Liveness Suite: {total_runs} planned runs "
-        f"(campaigns={sorted({s.campaign for s in selected})}, seeds={args.seeds}) -> {output_root} ===",
+        f"(campaigns={sorted({s.campaign for s in selected})}, seeds={args.seeds}, "
+        f"wifi_mode={args.wifi_mode}, channel={resolved_channel}, bw_mhz={args.bw_mhz}) "
+        f"-> {output_root} ===",
         flush=True,
     )
     results = []
@@ -984,6 +1029,9 @@ def main() -> int:
                 res = execute_case(
                     spec, seed, output_root, baseline_config,
                     skip_existing=not args.force,
+                    wifi_mode=args.wifi_mode,
+                    channel=resolved_channel,
+                    bw_mhz=args.bw_mhz,
                 )
             except Exception as exc:
                 res = {

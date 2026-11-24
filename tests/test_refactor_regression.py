@@ -30,8 +30,8 @@ def test_extracted_definitions_match_pre_refactor_ast(module, key, methods):
     expected = json.loads((FIXTURES / "refactor_reference.json").read_text())[key]
     tree = ast.parse(Path(module.__file__).read_text())
     nodes = next(n for n in tree.body if isinstance(n, ast.ClassDef)).body if methods else tree.body
-    # Gate 3 extends station_params with an opt-in static redundant topology.
-    intentional = {"station_params"} if key == "scenarios" else set()
+    # Gate 3 extends station_params; Wi-Fi 6 opt-in extends station_params + add_wireless_links.
+    intentional = {"station_params", "add_wireless_links"} if key == "scenarios" else set()
     actual = {node.name: hashlib.sha256(ast.dump(node, include_attributes=False).encode()).hexdigest()
               for node in nodes if isinstance(node, (ast.FunctionDef, ast.ClassDef))
               and node.name in expected and node.name not in intentional}
@@ -159,7 +159,10 @@ def test_replay_preserves_resolved_config_except_new_output(monkeypatch, tmp_pat
                                                        "max_bytes_per_exchange": 1048576,
                                                        "max_store_bundles": 0,
                                                        "max_store_bytes": 0,
-                                                       "mobility_profile": "uniform"}.get(key)), key
+                                                       "mobility_profile": "uniform",
+                                                       "wifi_mode": "g",
+                                                       "channel": 5,
+                                                       "bw_mhz": 20}.get(key)), key
     assert actual["clean"] is False
     assert actual["log_dir"] == str(tmp_path / "fresh")
 

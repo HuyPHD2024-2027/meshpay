@@ -556,6 +556,7 @@ def _run_mininet_pair_case(
         create_wifi6_network,
         hostapd_supports_80211ax,
         wifi6_params_from_config,
+        wmediumd_supports_wifi6_ax5,
     )
     from mn_wifi.clean import Cleanup
 
@@ -715,6 +716,7 @@ def _run_mininet_pair_case(
                 "wifi_mode": wifi_mode,
                 "bw_mhz": bw_mhz,
                 "hostapd_native_80211ax": hostapd_supports_80211ax(),
+                "wmediumd_wifi6_ax5": wmediumd_supports_wifi6_ax5() and (wifi_mode == "ax5"),
                 "iw_link": link_info.strip(),
                 "tx_packets": tx_pkts,
                 "tx_retries": tx_retries,
@@ -839,8 +841,9 @@ def _replace_marker_block(
 def _fmt_diff_cell(emul_ms: float, pred_ms: float) -> str:
     diff = emul_ms - pred_ms
     pct = (100.0 * diff / pred_ms) if pred_ms > 0 else 0.0
-    sign = "+" if diff >= 0 else ""
-    return f"${sign}{diff:.2f}$\\,ms (${sign}{pct:.1f}\\%$)"
+    if abs(diff) < 0.005:
+        return f"$0.00$\\,ms (${pct:+.1f}\\%$)"
+    return f"${diff:+.2f}$\\,ms (${pct:+.1f}\\%$)"
 
 
 def _format_emul_table_rows(results: dict[str, Any]) -> list[str]:
@@ -921,9 +924,9 @@ def _format_emul_table_rows(results: dict[str, Any]) -> list[str]:
     ]
 
 
-def _format_compare_table_rows(results: dict[str, Any]) -> list[str]:
-    is_mininet = results.get("mode") == "mininet"
-    lb_root = results["loopback"] if is_mininet else results
+def _resolve_airtime_context(results: dict[str, Any]) -> tuple[dict[str, Any], Any, float]:
+    """Return ``(lb_root, air_ms_fn, air3_ms)`` shared across comparison formatters."""
+    lb_root = results["loopback"] if results.get("mode") == "mininet" else results
     cases = lb_root["cases"]
     summary_k = int(lb_root.get("summary_k", 10))
     params_20 = WiFi6Params(band="5ghz", bw_mhz=20, mcs=7, nss=1)
@@ -944,6 +947,13 @@ def _format_compare_table_rows(results: dict[str, Any]) -> list[str]:
         if air3_us is not None
         else _case_full_exchange_air_us("full_exchange", wb, summary_k, params_20, p_coll=p3) / 1000.0
     )
+    return lb_root, _air_ms, air3_ms
+
+
+def _format_compare_table_rows(results: dict[str, Any]) -> list[str]:
+    is_mininet = results.get("mode") == "mininet"
+    lb_root, _air_ms, air3_ms = _resolve_airtime_context(results)
+    cases = lb_root["cases"]
 
     sv, to, sto, co, mb, cf = (
         cases["summary_vector"],
@@ -1029,6 +1039,123 @@ def _format_compare_table_rows(results: dict[str, Any]) -> list[str]:
     return rows
 
 
+def _extract_emulator_caps(results: dict[str, Any]) -> tuple[bool, bool]:
+    if results.get("mode") != "mininet":
+        return False, False
+    mn2 = results.get("mininet_2node") or {}
+    return bool(mn2.get("hostapd_native_80211ax")), bool(mn2.get("wmediumd_wifi6_ax5"))
+
+
+def _format_param_table_rows(results: dict[str, Any]) -> list[str]:
+    hostapd_native, wmd_ax5 = _extract_emulator_caps(results)
+    link_col = r"\texttt{ieee80211ax=1} AP" if hostapd_native else "802.11n fallback"
+    if wmd_ax5:
+        rate_col = r"$86.0$\,Mb/s ($1{,}170$\,b)"
+        sym_col = r"$13.6\,\mu\text{s}$ (HE-SU)"
+        pre_col = r"$44+8 = 52\,\mu\text{s}$"
+        bo_col = r"$67.5\,\mu\text{s}$ (all TXOPs)"
+        ack_col = r"A-MPDU + BA ($32\,\mu\text{s}$)"
+        tfixed_col = r"$\mathbf{201.5\,\mu\text{s}}$ ($0\,\mu\text{s}$ $\Delta$)"
+    else:
+        rate_col = (
+            r"$86$ TX / $54$\,Mb/s \texttt{wmd}"
+            if hostapd_native
+            else r"$65$ TX / $54$\,Mb/s \texttt{wmd}"
+        )
+        sym_col = r"$4.0\,\mu\text{s}$ (11a OFDM)"
+        pre_col = r"$20\,\mu\text{s}$ (11a)"
+        bo_col = r"$0\,\mu\text{s}$ clean ($67.5$ retry)"
+        ack_col = r"No aggr.; $0$ clean ($60$ retry)"
+        tfixed_col = r"$\mathbf{54.0\,\mu\text{s}}$ ($-147.5\,\mu\text{s}$)"
+
+    return [
+        r"        Band / Ch. & 5\,GHz Ch\,36, 20\,MHz & 5\,GHz Ch\,36, 20\,MHz \\",
+        f"        Link Mode & 802.11ax & {link_col} \\\\",
+        f"        PHY Rate & $86.0$\\,Mb/s ($1{{,}}170$\\,b) & {rate_col} \\\\",
+        f"        Symbol $T_{{\\text{{sym}}}}$ & $13.6\\,\\mu\\text{{s}}$ (GI $0.8$) & {sym_col} \\\\",
+        f"        Preamble & $44+8 = 52\\,\\mu\\text{{s}}$ & {pre_col} \\\\",
+        r"        $\sigma$/SIFS/DIFS & $9$ / $16$ / $34\,\mu\text{s}$ & $9$ / $16$ / $34\,\mu\text{s}$ \\",
+        f"        Backoff ($CW_{{\\min}}$) & $67.5\\,\\mu\\text{{s}}$ (all TXOPs) & {bo_col} \\\\",
+        f"        Ack / Aggr. & A-MPDU + BA ($32\\,\\mu\\text{{s}}$) & {ack_col} \\\\",
+        "        \\midrule",
+        f"        \\textbf{{Clean $T_{{\\text{{fixed}}}}$}} & $\\mathbf{{201.5\\,\\mu\\text{{s}}}}$ & {tfixed_col} \\\\",
+    ]
+
+
+def _format_channel_box_lines(results: dict[str, Any]) -> list[str]:
+    _, wmd_ax5 = _extract_emulator_caps(results)
+    if wmd_ax5:
+        return [
+            r"        \textbf{\texttt{wmediumd} Channel \& Timing:} \texttt{interference}, \texttt{logNormalShadowing} ($\alpha = 3.2$), $30$\,m range ($10$\,m spacing), $-91$\,dBm noise, \texttt{signal\_table\_ieee80211}, \texttt{WMEDIUMD\_WIFI6\_AX5=1}."
+        ]
+    return [
+        r"        \textbf{\texttt{wmediumd} Channel \& Shaping:} \texttt{interference}, \texttt{logNormalShadowing} ($\alpha = 3.2$), $30$\,m range ($10$\,m spacing), $-91$\,dBm noise, \texttt{signal\_table\_ieee80211}, \texttt{tc} $86.0$\,Mb/s cap."
+    ]
+
+
+def _format_config_banner_lines(results: dict[str, Any]) -> list[str]:
+    hostapd_native, wmd_ax5 = _extract_emulator_caps(results)
+    if hostapd_native and wmd_ax5:
+        return [
+            r"    \textbf{Mininet-WiFi \texttt{ax5} Config:} 5\,GHz Ch\,36 ($20$\,MHz), \texttt{hostapd} \texttt{ieee80211ax=1} + \texttt{wmediumd} HE-SU timing ($86.0$\,Mb/s, $T_{\text{fixed}}=201.5\,\mu\text{s}$, A-MPDU), $30$\,m range, $10$\,m spacing, compact JSON."
+        ]
+    if hostapd_native:
+        return [
+            r"    \textbf{Mininet-WiFi \texttt{ax5} Config:} 5\,GHz Ch\,36 ($20$\,MHz), native \texttt{hostapd} 802.11ax HE (\texttt{wmediumd} 11a $54$\,Mb/s PHY, \texttt{tc} $86.0$\,Mb/s cap), $30$\,m range, $10$\,m spacing, compact JSON."
+        ]
+    return [
+        r"    \textbf{Mininet-WiFi \texttt{ax5} Config:} 5\,GHz Ch\,36 ($20$\,MHz), Soft-AP P2P ($65$\,Mb/s fallback, \texttt{wmediumd} $54$\,Mb/s PHY, \texttt{tc} $86.0$\,Mb/s cap), $30$\,m range, $10$\,m spacing, compact JSON."
+    ]
+
+
+def _format_compare_note_lines(results: dict[str, Any]) -> list[str]:
+    if results.get("mode") != "mininet":
+        return [
+            r"    \textbf{Status:} Analytical airtime and 2-process Loopback $T_{\text{OS}}$ calibrated; run Mininet-WiFi with \texttt{sudo} to populate emulated wireless rows."
+        ]
+    _, wmd_ax5 = _extract_emulator_caps(results)
+    lb_root, _air_ms, air3_ms = _resolve_airtime_context(results)
+    cf = lb_root["cases"]["full_exchange"]
+    t_os_full = _stats_med_p95(cf)[0]
+    t_air2 = _air_ms("full_exchange")
+    mn2 = results["mininet_2node"]["measured"]
+    mn3 = (results.get("mininet_3node") or {}).get("measured") or {}
+    pred2 = t_air2 + t_os_full
+    em2 = _stats_med_p95(mn2["full_exchange"])[0]
+    pct2 = ((em2 - pred2) / pred2 * 100.0) if pred2 > 0 else 0.0
+    pred3 = air3_ms + t_os_full
+    if "full_exchange" in mn3:
+        em3 = _stats_med_p95(mn3["full_exchange"])[0]
+        pct3 = ((em3 - pred3) / pred3 * 100.0) if pred3 > 0 else 0.0
+        cmp3_s = f"${em3:.2f}$\\,ms vs.\\ ${pred3:.2f}$\\,ms Bianchi (${pct3:+.1f}\\%$)"
+        ser_ms = (results.get("comparison") or {}).get("model_3node_serialized_air_ms")
+        if ser_ms is not None:
+            pred_ser = float(ser_ms) + t_os_full
+            pct_ser = (em3 - pred_ser) / pred_ser * 100.0 if pred_ser > 0 else 0.0
+            cmp3_s += f" / ${pred_ser:.2f}$\\,ms serialized (${pct_ser:+.1f}\\%$)"
+    else:
+        cmp3_s = r"\textit{pending 3-node}"
+
+    if wmd_ax5:
+        return [
+            f"    \\textbf{{Model vs.\\ Emulation Alignment:}} With \\texttt{{wmediumd}} HE-SU timing ($T_{{\\text{{fixed}}}}=201.5\\,\\mu\\text{{s}}$, A-MPDU), 2-node Full Exchange measures ${em2:.2f}$\\,ms vs.\\ ${pred2:.2f}$\\,ms (${pct2:+.1f}\\%$); 3-node contention gives {cmp3_s}."
+        ]
+    return [
+        f"    \\textbf{{Explaining the Deltas:}} In 2-node runs, \\texttt{{wmediumd}} omits clean $CW_{{\\min}}$ ($67.5\\,\\mu\\text{{s}}$), SIFS+BA ($48\\,\\mu\\text{{s}}$), and HE preamble ($32\\,\\mu\\text{{s}}$), giving $-147.5\\,\\mu\\text{{s}}$/TXOP below model (${pct2:+.1f}\\%$); 3-node serialization yields {cmp3_s}."
+    ]
+
+
+def _replace_optional_marker_block(
+    content: str,
+    begin_marker: str,
+    end_marker: str,
+    inner_lines: list[str],
+) -> str:
+    if begin_marker in content and end_marker in content:
+        return _replace_marker_block(content, begin_marker, end_marker, inner_lines)
+    return content
+
+
 def _has_slide_markers(content: str) -> bool:
     has_dual = (
         "% WIFI6_EMUL_TABLE_BEGIN" in content
@@ -1082,6 +1209,30 @@ def update_slides_table(tex_path: Path, results: dict[str, Any]) -> None:
             "% WIFI6_COMPARE_TABLE_BEGIN",
             "% WIFI6_COMPARE_TABLE_END",
             _format_compare_table_rows(results),
+        )
+        updated = _replace_optional_marker_block(
+            updated,
+            "% WIFI6_PARAM_TABLE_BEGIN",
+            "% WIFI6_PARAM_TABLE_END",
+            _format_param_table_rows(results),
+        )
+        updated = _replace_optional_marker_block(
+            updated,
+            "% WIFI6_CHANNEL_BOX_BEGIN",
+            "% WIFI6_CHANNEL_BOX_END",
+            _format_channel_box_lines(results),
+        )
+        updated = _replace_optional_marker_block(
+            updated,
+            "% WIFI6_CONFIG_BANNER_BEGIN",
+            "% WIFI6_CONFIG_BANNER_END",
+            _format_config_banner_lines(results),
+        )
+        updated = _replace_optional_marker_block(
+            updated,
+            "% WIFI6_COMPARE_NOTE_BEGIN",
+            "% WIFI6_COMPARE_NOTE_END",
+            _format_compare_note_lines(results),
         )
 
     if has_legacy:

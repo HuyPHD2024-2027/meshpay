@@ -56,7 +56,12 @@ from meshpay.offline.virtual_accounts import make_account_id
 from meshpay.offline.weighted_quorum import WeightRegistry
 from dtn import config as dtn_config
 
-from meshpay.benchmark.payment_config import MeshPayBenchmarkConfig, ROUTER_FILES
+from meshpay.benchmark.payment_config import (
+    MeshPayBenchmarkConfig,
+    ROUTER_FILES,
+    VALID_WIFI_MODES,
+    default_channel_for_wifi_mode,
+)
 from meshpay.benchmark.scenarios import (
     STATIC_TOPOLOGIES,
     station_params, build_initial_balances, create_meshpay_nodes,
@@ -84,6 +89,28 @@ def parse_args() -> argparse.Namespace:
         default="adhoc",
         choices=["adhoc", "mesh"],
         help="Wireless medium.",
+    )
+
+    parser.add_argument(
+        "--wifi-mode",
+        choices=list(VALID_WIFI_MODES),
+        default="g",
+        help="IEEE 802.11 PHY mode (default: g; use ax5 for 5 GHz Wi-Fi 6).",
+    )
+
+    parser.add_argument(
+        "--channel",
+        type=int,
+        default=None,
+        help="Wireless channel number (default: 5 for g/ax2, 36 for ax5, 21 for ax).",
+    )
+
+    parser.add_argument(
+        "--bw-mhz",
+        type=int,
+        choices=[20, 40, 80],
+        default=20,
+        help="Channel width in MHz for Wi-Fi 6 calibration (default: 20).",
     )
 
     parser.add_argument(
@@ -447,6 +474,13 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         max_store_bundles=args.max_store_bundles,
         max_store_bytes=args.max_store_bytes,
         mobility_profile=args.mobility_profile,
+        wifi_mode=args.wifi_mode,
+        channel=(
+            args.channel
+            if args.channel is not None
+            else default_channel_for_wifi_mode(args.wifi_mode)
+        ),
+        bw_mhz=args.bw_mhz,
     )
 
     config.validate()
@@ -947,8 +981,13 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
             "kernel_radio_enabled": False,
             "directed_probes_enabled": False,
             "radio_frame_capture_enabled": False,
-            "requested_radio": {"channel": 5, "ssid": "meshpayOfflineBenchMesh" if config.medium == "mesh" else "meshpayOfflineBench",
-                                "medium": config.medium},
+            "requested_radio": {
+                "wifi_mode": config.wifi_mode,
+                "channel": config.channel,
+                "bw_mhz": config.bw_mhz,
+                "ssid": "meshpayOfflineBenchMesh" if config.medium == "mesh" else "meshpayOfflineBench",
+                "medium": config.medium,
+            },
         })
 
     net, clients, authorities = create_wireless_network(config, byzantine_metadata)

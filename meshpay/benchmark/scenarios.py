@@ -9,7 +9,10 @@ from mn_wifi.wmediumdConnector import interference
 from mn_wifi.propagationModels import GetPowerGivenRange
 from mn_wifi.net import Mininet_wifi
 from meshpay.benchmark.payment_config import MeshPayBenchmarkConfig
-from meshpay.benchmark.wifi6_emulation import apply_wifi6_station_calibration
+from meshpay.benchmark.wifi6_emulation import (
+    apply_wifi6_station_calibration,
+    wmediumd_wifi6_env,
+)
 from meshpay.offline.nodes.client import Client
 from meshpay.offline.nodes.authority import Authority
 from meshpay.offline.byzantine_nodes import ByzantineClient, ByzantineAuthority
@@ -317,20 +320,45 @@ def create_wireless_network(config: MeshPayBenchmarkConfig, byzantine_metadata: 
     info("*** Configuring propagation model\n")
     net.setPropagationModel(model="logNormalShadowing", exp=config.propagation_exp, variance=2.0)
 
-    info("*** Configuring nodes\n")
-    net.configureNodes()
+    wifi_mode = getattr(config, "wifi_mode", "g")
+    channel = getattr(config, "channel", 5)
+    bw_mhz = getattr(config, "bw_mhz", 20)
 
-    info(f"*** Configuring wireless medium={config.medium}\n")
-    add_wireless_links(net, nodes, config.medium)
+    with wmediumd_wifi6_env(wifi_mode, bw_mhz=bw_mhz):
+        info("*** Configuring nodes\n")
+        net.configureNodes()
 
-    if config.plot:
-        net.plotGraph(
-            max_x=int(config.area_width + 20),
-            max_y=int(config.area_height + 20),
+        info(
+            f"*** Configuring wireless medium={config.medium}, "
+            f"mode={wifi_mode}, channel={channel}, bw={bw_mhz}MHz\n"
         )
+        if wifi_mode == "g" and channel == 5:
+            add_wireless_links(net, nodes, config.medium)
+        else:
+            add_wireless_links(
+                net,
+                nodes,
+                config.medium,
+                wifi_mode=wifi_mode,
+                channel=channel,
+                bw_mhz=bw_mhz,
+            )
 
-    configure_mobility(net, config)
+        if config.plot:
+            net.plotGraph(
+                max_x=int(config.area_width + 20),
+                max_y=int(config.area_height + 20),
+            )
 
-    info("*** Building network\n")
-    net.build()
+        configure_mobility(net, config)
+
+        info("*** Building network\n")
+        net.build()
+    if wifi_mode != "g":
+        apply_wifi6_station_calibration(
+            nodes,
+            wifi_mode=wifi_mode,
+            channel=channel,
+            bw_mhz=bw_mhz,
+        )
     return net, clients, authorities

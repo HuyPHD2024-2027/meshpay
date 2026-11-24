@@ -575,6 +575,137 @@ def test_worker_two_phase_synchronized_barrier_and_two_process_loopback():
     assert "$0.96$\\,ms" in rows
     assert "$1.21$\\,ms" in rows
     assert "$1.56$\\,ms" in rows
-    assert "$1.39$\\,ms" not in rows
-    assert "$1.64$\\,ms" not in rows
-    assert "$2.13$\\,ms" not in rows
+    # Stale cached airtimes must not appear in the Model T_air column
+    assert "($k=10$) & $1.39$\\,ms" not in rows
+    assert "$p_c=0$) & $1.64$\\,ms" not in rows
+    assert "Bianchi) & $2.13$\\,ms" not in rows
+
+
+def test_wmediumd_wifi6_env_sets_and_restores(monkeypatch):
+    import os
+    import meshpay.benchmark.wifi6_emulation as w6
+
+    monkeypatch.setenv("WMEDIUMD_WIFI6_AX5", "0")
+    monkeypatch.setenv("WMEDIUMD_WIFI6_BW_MHZ", "40")
+    monkeypatch.delenv("WMEDIUMD_WIFI6_MCS", raising=False)
+
+    with w6.wmediumd_wifi6_env("ax5", bw_mhz=20, mcs=7):
+        assert os.environ["WMEDIUMD_WIFI6_AX5"] == "1"
+        assert os.environ["WMEDIUMD_WIFI6_BW_MHZ"] == "20"
+        assert os.environ["WMEDIUMD_WIFI6_MCS"] == "7"
+
+    assert os.environ["WMEDIUMD_WIFI6_AX5"] == "0"
+    assert os.environ["WMEDIUMD_WIFI6_BW_MHZ"] == "40"
+    assert "WMEDIUMD_WIFI6_MCS" not in os.environ
+
+    with w6.wmediumd_wifi6_env("ax5", bw_mhz=20, mcs=7):
+        with w6.wmediumd_wifi6_env("g"):
+            assert "WMEDIUMD_WIFI6_AX5" not in os.environ
+            assert "WMEDIUMD_WIFI6_BW_MHZ" not in os.environ
+            assert "WMEDIUMD_WIFI6_MCS" not in os.environ
+        assert os.environ["WMEDIUMD_WIFI6_AX5"] == "1"
+
+    assert os.environ["WMEDIUMD_WIFI6_AX5"] == "0"
+
+
+def test_wifi6_emulator_patch_and_installer_present():
+    import os
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[1]
+    patch_file = repo_root / "scripts/patches/wmediumd_wifi6_ax5.patch"
+    installer = repo_root / "scripts/install_wifi6_emulator_stack.sh"
+
+    assert patch_file.is_file()
+    patch_text = patch_file.read_text(encoding="utf-8")
+    for token in ("WMEDIUMD_WIFI6_AX5", "wifi6_he_su_ndbps", "txop_total_us", "(+wifi6-ax5)"):
+        assert token in patch_text
+
+    assert installer.is_file()
+    assert os.access(installer, os.X_OK)
+    installer_text = installer.read_text(encoding="utf-8")
+    assert "CONFIG_IEEE80211AC" in installer_text
+    assert "CONFIG_IEEE80211AX" in installer_text
+    assert "--restore-orig" in installer_text
+
+    proc = subprocess.run(["bash", "-n", str(installer)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_update_slides_table_updates_param_and_compare_blocks(tmp_path):
+    from scripts.calibrate_wifi6_exchange import run_loopback_calibration, update_slides_table
+
+    lb = run_loopback_calibration(trials=2, summary_k=10)
+    tex = tmp_path / "full_slides.tex"
+    tex.write_text(
+        "\n".join(
+            [
+                "% WIFI6_PARAM_TABLE_BEGIN",
+                "old_param",
+                "% WIFI6_PARAM_TABLE_END",
+                "% WIFI6_CHANNEL_BOX_BEGIN",
+                "old_chan",
+                "% WIFI6_CHANNEL_BOX_END",
+                "% WIFI6_CONFIG_BANNER_BEGIN",
+                "old_cfg",
+                "% WIFI6_CONFIG_BANNER_END",
+                "% WIFI6_EMUL_TABLE_BEGIN",
+                "old_emul",
+                "% WIFI6_EMUL_TABLE_END",
+                "% WIFI6_COMPARE_TABLE_BEGIN",
+                "old_cmp",
+                "% WIFI6_COMPARE_TABLE_END",
+                "% WIFI6_COMPARE_NOTE_BEGIN",
+                "old_note",
+                "% WIFI6_COMPARE_NOTE_END",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def _mn_payload(native_ax: bool, wmd_ax5: bool) -> dict:
+        return {
+            "mode": "mininet",
+            "loopback": lb,
+            "mininet_2node": {
+                "hostapd_native_80211ax": native_ax,
+                "wmediumd_wifi6_ax5": wmd_ax5,
+                "measured": {
+                    "summary_vector": {"durations_ms": [1.18, 1.22]},
+                    "transfer_order": {"durations_ms": [1.19, 1.23]},
+                    "signed_transfer_order": {"durations_ms": [1.20, 1.24]},
+                    "confirmation_order": {"durations_ms": [1.30, 1.36]},
+                    "mixed_batch": {"durations_ms": [1.45, 1.55]},
+                    "full_exchange": {"durations_ms": [1.50, 1.60]},
+                },
+            },
+            "mininet_3node": {
+                "empirical_p_coll": 0.004,
+                "measured": {
+                    "summary_vector": {"durations_ms": [1.40, 1.44]},
+                    "transfer_order": {"durations_ms": [1.41, 1.45]},
+                    "signed_transfer_order": {"durations_ms": [1.42, 1.46]},
+                    "confirmation_order": {"durations_ms": [1.80, 1.90]},
+                    "mixed_batch": {"durations_ms": [2.05, 2.15]},
+                    "full_exchange": {"durations_ms": [2.20, 2.30]},
+                },
+            },
+        }
+
+    update_slides_table(tex, _mn_payload(False, False))
+    fallback_out = tex.read_text(encoding="utf-8")
+    assert "802.11n fallback" in fallback_out
+    assert r"\mathbf{54.0\,\mu\text{s}}" in fallback_out
+    assert r"\tc $86.0$\,Mb/s cap" not in fallback_out  # sanity: proper \texttt macro
+    assert r"\texttt{tc} $86.0$\,Mb/s cap" in fallback_out
+    assert r"\textbf{Explaining the Deltas:}" in fallback_out
+
+    update_slides_table(tex, _mn_payload(True, True))
+    native_out = tex.read_text(encoding="utf-8")
+    assert r"\texttt{ieee80211ax=1} AP" in native_out
+    assert r"$13.6\,\mu\text{s}$ (HE-SU)" in native_out
+    assert r"$\mathbf{201.5\,\mu\text{s}}$ ($0\,\mu\text{s}$ $\Delta$)" in native_out
+    assert r"\texttt{WMEDIUMD\_WIFI6\_AX5=1}" in native_out
+    assert r"\texttt{hostapd} \texttt{ieee80211ax=1} + \texttt{wmediumd} HE-SU timing" in native_out
+    assert r"\textbf{Model vs.\ Emulation Alignment:}" in native_out
