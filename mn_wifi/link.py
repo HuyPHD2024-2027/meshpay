@@ -506,16 +506,22 @@ class IntfWireless(Intf):
                     cmd += "   ieee80211w={}\n".format(ap_intf.ieee80211w)
                 if ap_intf.encrypt == 'wpa3':
                     wpa_key_mgmt = 'SAE'
+                if 'eap' in self.node.params and self.node.params['eap'] == "GTC":
+                    wpa_key_mgmt = "IEEE8021X"
                 cmd += '   key_mgmt={}\n'.format(wpa_key_mgmt)
                 if self.bgscan_module:
                     cmd += '   bgscan=\"%s:%d:%d:%d\"\n' % \
                            (self.bgscan_module, self.s_inverval,
                             self.bgscan_threshold, self.l_interval)
                 if ap_intf.authmode == '8021x':
-                    cmd += '   eap=PEAP\n'
+                    cmd += '   eap={}\n'.format(self.node.params['eap']) if 'eap' in self.node.params and self.node.params['eap'] else '   eap=PEAP\n'
                     cmd += '   identity=\"{}\"\n'.format(self.radius_identity)
                     cmd += '   password=\"{}\"\n'.format(self.radius_passwd)
-                    cmd += '   phase2=\"autheap=MSCHAPV2\"\n'
+                    if 'eap' not in self.node.params or 'eap' in self.node.params and self.node.params['eap'] != "GTC":
+                        cmd += '   phase2=\"autheap={}\n'.format(self.node.params['phase2']) if 'phase2' in self.node.params else '   phase2=\"autheap=MSCHAPV2\"\n'
+                    if 'eap' in self.node.params and self.node.params['eap'] == "GTC":
+                        cmd += '   eapol_flags=0\n'
+
                 cmd += '}'
 
         pattern = '{}_{}.staconf'.format(self.name, self.id)
@@ -523,7 +529,10 @@ class IntfWireless(Intf):
 
     def wpa(self, ap_intf):
         self.wpaFile(ap_intf)
-        self.wpa_pexec()
+        if hasattr(self.node, 'position'):
+            self.wpa_pexec()
+        else:
+            self.wpa_cmd()
         self.setConnected(ap_intf)
 
     def update_client_params(self, ap_intf):
@@ -568,11 +577,6 @@ class IntfWireless(Intf):
             self.name, ap_intf.ssid, ap_intf.mac))
         self.setConnected(ap_intf)
 
-    def iwconfig_connect(self, ap_intf):
-        self.pexec('iwconfig {} essid {} ap {}'.format(
-            self.name, ap_intf.ssid, ap_intf.mac))
-        self.setConnected(ap_intf)
-
     def associate_infra(self, ap_intf):
         associated = 0
         if ap_intf.ieee80211r and (not self.encrypt or 'wpa' in self.encrypt):
@@ -585,12 +589,14 @@ class IntfWireless(Intf):
             else:
                 self.roam(ap_intf.mac)
             associated = 1
-        elif not ap_intf.encrypt:
+        elif not ap_intf.encrypt and (
+                ap_intf.authmode is None or (ap_intf.authmode and '8021x' not in ap_intf.authmode)):
             associated = 1
-            self.iwconfig_connect(ap_intf)
+            self.iw_connect(ap_intf)
         else:
             if not self.associatedTo:
-                if 'wpa' in ap_intf.encrypt and (not self.encrypt or 'wpa' in self.encrypt):
+                if ('wpa' in ap_intf.encrypt and (not self.encrypt or 'wpa' in self.encrypt) or
+                        (ap_intf.authmode and '8021x' in ap_intf.authmode)):
                     self.wpa(ap_intf)
                     associated = 1
                 elif ap_intf.encrypt == 'wep':
@@ -883,15 +889,19 @@ class HostapdConfig(IntfWireless):
         else:
             if intf.authmode == '8021x':
                 cmd += "\nieee8021x=1"
-                cmd += "\nwpa_key_mgmt=WPA-EAP"
+                if 'eap' not in intf.node.params:
+                    cmd += "\nwpa_key_mgmt=WPA-EAP"
                 if intf.encrypt:
                     cmd += "\nauth_algs={}".format(intf.auth_algs)
                     cmd += "\nwpa=2"
+                if 'eap' in intf.node.params:
+                    cmd += "\nwpa=0"
                 cmd += '\neap_server=0'
                 cmd += '\neapol_version=2'
 
                 if not intf.radius_server: intf.radius_server = '127.0.0.1'
-                cmd += "\nwpa_pairwise=TKIP CCMP"
+                if 'eap' not in intf.node.params:
+                    cmd += "\nwpa_pairwise=TKIP CCMP"
                 cmd += "\neapol_key_index_workaround=0"
                 cmd += "\nown_ip_addr={}".format(intf.radius_server)
                 cmd += "\nnas_identifier={}.example.com".format(intf.node.name)
@@ -1396,6 +1406,8 @@ class phyAP(WirelessLink):
         self.config_methods = None
         self.country_code = 'US'
         self.encrypt = None
+        self.macaddr_acl = None
+        self.ignore_broadcast_ssid = None
         self.ht_capab = None
         self.vht_capab = None
         self.ieee80211r = None
@@ -1517,7 +1529,8 @@ class wmediumd(object):
 
     def configWmediumd(self, wlinks, fading_cof, noise_th, stations,
                        aps, cars, aircrafts, satellites, ppm, mediums,
-                       per_data_file=None):
+                       pmsr_sigma=0.0, pmsr_nlos_prob=0.0, pmsr_nlos_bias=0.0,
+                       pmsr_seed=1, pmsr_crlb_alpha=0.0, pmsr_brms_ratio=0.0):
         "Configure wmediumd"
         intfrefs = []
         isnodeaps = []
@@ -1584,7 +1597,9 @@ class wmediumd(object):
         WStarter(intfrefs=intfrefs, links=self.links, pos=self.positions,
                  fading_cof=fading_cof, noise_th=noise_th, txpowers=self.txpowers,
                  isnodeaps=isnodeaps, ppm=ppm, mediums=mediums_id_list,
-                 per_data_file=per_data_file)
+                 pmsr_sigma=pmsr_sigma, pmsr_nlos_prob=pmsr_nlos_prob,
+                 pmsr_nlos_bias=pmsr_nlos_bias, pmsr_seed=pmsr_seed,
+                 pmsr_crlb_alpha=pmsr_crlb_alpha, pmsr_brms_ratio=pmsr_brms_ratio)
 
     @staticmethod
     def get_position(pos=None):

@@ -66,5 +66,5 @@ setup(
         'numpy',
         'cnsplots>=0.5.0',
     ],
-    scripts=scripts,
+    data_files=[('/usr/local/bin', ['bin/mn'])]
 )

@@ -12,7 +12,7 @@ import tempfile
 from sys import version_info as py_version_info
 from time import sleep
 
-import pkg_resources
+import importlib.resources
 from mininet.log import info, debug
 
 
@@ -121,6 +121,17 @@ class set_interference(object):
                 posX, posY, posZ)
         configstr += '\n\t);\n\tfading_coefficient = %d;' % fading_cof
         configstr += '\n\tnoise_threshold = %d;' % noise_th
+        # PMSR/FTM two-state ranging-error model (only when enabled)
+        if (kwargs.get('pmsr_sigma') or kwargs.get('pmsr_nlos_prob')
+                or kwargs.get('pmsr_crlb_alpha')):
+            configstr += '\n\tpmsr_sigma_m = %.4f;' % kwargs.get('pmsr_sigma', 0.0)
+            configstr += '\n\tpmsr_crlb_alpha = %.4f;' % kwargs.get('pmsr_crlb_alpha', 0.0)
+            configstr += '\n\tpmsr_nlos_prob = %.4f;' % kwargs.get('pmsr_nlos_prob', 0.0)
+            configstr += '\n\tpmsr_nlos_bias_m = %.4f;' % kwargs.get('pmsr_nlos_bias', 0.0)
+            configstr += '\n\tpmsr_seed = %d;' % kwargs.get('pmsr_seed', 1)
+            # B_rms/B is a divisor in the CRLB; leave wmediumd's default unless set
+            if kwargs.get('pmsr_brms_ratio'):
+                configstr += '\n\tpmsr_brms_ratio = %.4f;' % kwargs['pmsr_brms_ratio']
         configstr += '\n\tisnodeaps = ('
         first_isnodeap = True
         for isnodeap in isnodeaps:
@@ -144,8 +155,8 @@ class set_interference(object):
                          (ppm.nFloors, ppm.lF, ppm.pL)
         elif ppm.model == 'logDistance':
             configstr += ');\n\tmodel_name = "log_distance";' \
-                         '\n\tpath_loss_exp = %.1f;\n\txg = 0.0;\n};' \
-                         % ppm.exp
+                         '\n\tpath_loss_exp = %.1f;\n\txg = %.1f;\n};' \
+                         % (ppm.exp, ppm.xg)
         elif ppm.model == 'twoRayGround':
             configstr += ');\n\tmodel_name = "two_ray_ground";' \
                          '\n\tsL = %d;\n};' % ppm.sL
@@ -153,6 +164,11 @@ class set_interference(object):
             configstr += ');\n\tmodel_name = "log_normal_shadowing";' \
                          '\n\tpath_loss_exp = %.1f;\n\tsL = %d;\n};' \
                          % (ppm.exp, ppm.sL)
+        elif ppm.model == 'nakagami':
+            configstr += ');\n\tmodel_name = "nakagami";' \
+                         '\n\tm = %.2f;\n\tpath_loss_exp = %.1f;' \
+                         '\n\txg = %.1f;\n};' \
+                         % (ppm.m, ppm.exp, ppm.xg)
         else:
             configstr += ');\n\tmodel_name = "free_space";\n\tsL = %d;\n};' \
                          % ppm.sL
@@ -345,9 +361,8 @@ class WStarter(object):
             if wmediumd_mode.mode is w_cst.SNR_MODE \
                     or wmediumd_mode.mode is w_cst.INTERFERENCE_MODE:
                 cmdline.append("-x")
-                per_data_file = kwargs.get('per_data_file') or \
-                    pkg_resources.resource_filename(
-                        'mn_wifi', 'data/signal_table_ieee80211')
+                ref = importlib.resources.files('mn_wifi') / 'data/signal_table_ieee80211'
+                per_data_file = str(ref)
                 cmdline.append(per_data_file)
         cmdline[1:1] = kwargs['parameters']
         WStarter.wmd_logfile = tempfile.NamedTemporaryFile(prefix='mn_wmd_log_',

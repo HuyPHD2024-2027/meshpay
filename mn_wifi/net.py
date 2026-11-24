@@ -13,6 +13,7 @@ from time import sleep
 from datetime import datetime, timezone
 from sys import exit
 
+from FlightRadarAPI import FlightRadar24API
 from mininet.cli import CLI
 from mininet.link import Link, TCLink, TCULink
 from mininet.log import info, error, debug, output, warn
@@ -127,12 +128,22 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
         self.stations = []
         self.aircrafts = []
         self.satellites = []
+        self.topo_config = []
         self.autoAssociation = autoAssociation  # does not include mobility
         self.allAutoAssociation = allAutoAssociation  # includes mobility
         self.draw = False
         self.isReplaying = False
         self.reverse = False
         self.alt_module = None
+        self.ftm = False   # create PMSR/FTM-capable radios (802.11az/mc ranging)
+        # PMSR/FTM ranging-error model (written to the wmediumd config;
+        # 0 = exact geometry). Set per bandwidth/environment.
+        self.pmsr_sigma = 0.0        # LOS jitter std dev [m]
+        self.pmsr_nlos_prob = 0.0    # probability of an NLOS measurement
+        self.pmsr_nlos_bias = 0.0    # mean of the exponential NLOS bias [m]
+        self.pmsr_seed = 1
+        self.pmsr_crlb_alpha = 0.0   # >0: derive LOS sigma from ToA CRLB (bw+SNR)
+        self.pmsr_brms_ratio = 0.0   # B_rms/B for the CRLB; 0 = wmediumd default
         self.mob_check = False
         self.mob_model = None
         self.ac_method = ac_method
@@ -156,6 +167,10 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
         self.wwan_module = wwan_module
         self.ifbIntf = 0
         self.mob_object = None
+        self.animation = False
+        self.animation_params = {}
+        self.initial_state = None
+        self.rng = None
         self.use_timed_model_mob = False
         self.timed_model_mob_tick = 1.0
         self.mob_start_time = 0
@@ -179,6 +194,7 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
         self.velocity_mean = -1.
         self.alpha = -1.
         self.variance = -1.
+        self.time_step = -1.
         self.aggregation = -1.
         self.g_velocity = -1.
         self.aggregation_epoch = []
@@ -939,6 +955,7 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
         self.configureNodes()
 
         super(Mininet_wifi, self).buildFromTopo(topo)
+        self.topo_config = topo
 
     def check_if_mob(self):
         if self.mob_model or self.mob_stop_time or self.roads:
@@ -1007,9 +1024,19 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
         if not self.mob_check:
             self.check_if_mob()
 
+        if self.link == wmediumd:
+            sleep(5)
+
         if self.allAutoAssociation:
             if self.autoAssociation and not self.configWiFiDirect:
                 self.auto_association()
+
+        if self.topo_config:
+            for node1_name, node2_name in self.topo_config.pairs():
+                node1 = self.nameToNode.get(node1_name)
+                node2 = self.nameToNode.get(node2_name)
+                if node1 and node2:
+                    self.configLinkStatus(node1.name, node2.name, "up")
 
         self.built = True
 
@@ -1437,7 +1464,13 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
             setattr(self, key, value)
         if kwargs.get('max_z', 0) != 0:
             self.plot = Plot3D
-        CleanupWifi.plot = self.plot
+        if kwargs.get('animation'):
+            from mn_wifi.animation3d import Animation3D
+            self.draw = False
+            self.animation_params = kwargs
+            CleanupWifi.plot = Animation3D
+        else:
+            CleanupWifi.plot = self.plot
 
     def check_dimension(self, nodes):
         try:
@@ -1498,13 +1531,14 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
         float_args = ['min_x', 'min_y', 'min_z',
                       'max_x', 'max_y', 'max_z',
                       'min_v', 'max_v', 'min_wt', 'max_wt',
-                      'velocity_mean', 'alpha', 'variance', 'aggregation',
-                      'g_velocity', 'timed_model_mob_tick']
+                      'velocity_mean', 'alpha', 'variance', 'time_step',
+                      'aggregation', 'g_velocity', 'timed_model_mob_tick']
         args = ['stations', 'cars', 'aps', 'draw', 'seed',
                 'roads', 'mob_start_time', 'mob_stop_time',
                 'links', 'mob_model', 'mob_rep', 'reverse',
                 'ac_method', 'pointlist', 'n_groups', 'aggregation_epoch', 'epoch',
-                'velocity', 'use_timed_model_mob']
+                'velocity', 'use_timed_model_mob', 'animation', 'animation_params',
+                'initial_state', 'rng']
         args += float_args
         for arg in args:
             if arg in float_args:
@@ -1528,11 +1562,18 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
         self.mob_object = program(self.cars, self.aps, **kwargs)
 
     def start_wmediumd(self):
+        if (self.pmsr_sigma or self.pmsr_nlos_prob or self.pmsr_crlb_alpha) \
+                and self.wmediumd_mode != interference:
+            warn('*** Warning: the PMSR/FTM ranging-error model is only '
+                 'written in interference mode; net.pmsr_* will be ignored.\n')
         wmediumd(wlinks=self.wlinks, fading_cof=self.fading_cof,
                  noise_th=self.noise_th, stations=self.stations,
                  aps=self.aps, cars=self.cars, aircrafts=self.aircrafts,
                  satellites=self.satellites, ppm=ppm, mediums=self.initial_mediums,
-                 per_data_file=self.per_data_file)
+                 pmsr_sigma=self.pmsr_sigma, pmsr_nlos_prob=self.pmsr_nlos_prob,
+                 pmsr_nlos_bias=self.pmsr_nlos_bias, pmsr_seed=self.pmsr_seed,
+                 pmsr_crlb_alpha=self.pmsr_crlb_alpha,
+                 pmsr_brms_ratio=self.pmsr_brms_ratio)
 
     def start_wmediumd_802154(self):
         wmediumd_802154(wlinks=self.wlinks, fading_cof=self.fading_cof,
@@ -1582,7 +1623,8 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
                     intf.setAntennaGain(intf.antennaGain)
 
     def configMasterIntf(self, node, wlan):
-        TCWirelessLink(node)
+        if not node.params.get('phywlan', None):
+            TCWirelessLink(node)
         master(node, wlan, port=wlan)
         phy = node.params.get('phywlan', None)
         if phy:
@@ -1606,7 +1648,7 @@ class Mininet_wifi(Mininet, Mininet_IoT, Mininet_WWAN, Mininet_btvirt):
         nodes, nradios = self.count_ifaces()
         if nodes:
             Mac80211Hwsim(nodes=nodes, nradios=nradios,
-                          alt_module=self.alt_module, **params)
+                          alt_module=self.alt_module, ftm=self.ftm, **params)
 
         if self.ifb: Mac80211Hwsim.load_ifb(nradios)
 
