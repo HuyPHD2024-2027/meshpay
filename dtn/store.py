@@ -72,6 +72,7 @@ class BundleStore:
         self._confirmed_order_ids: set[str] = set()
         self._delivered_ids: set[str] = set()
         self._bundle_order_ids: dict[str, str] = {}
+        self._add_version: int = 0
 
         self.max_events = max(0, int(max_events))
         self.max_bundles = max(0, int(max_bundles))
@@ -99,6 +100,18 @@ class BundleStore:
     def confirmed_order_ids(self, value: set[str]) -> None:
         with self._lock:
             self._confirmed_order_ids = set(value)
+
+    @property
+    def add_version(self) -> int:
+        """Monotonic counter bumped whenever a bundle is stored."""
+        with self._lock:
+            return self._add_version
+
+    def is_empty(self) -> bool:
+        """Return True when the store has no non-expired bundles."""
+        with self._lock:
+            self._prune_expired_unlocked()
+            return not self._bundles
 
     def has(self, bundle_id: str) -> bool:
         with self._lock:
@@ -152,6 +165,7 @@ class BundleStore:
             if not rejected:
                 self._bundles[bundle.bundle_id] = bundle
                 self._index_bundle_unlocked(bundle)
+                self._add_version += 1
                 self.diagnostics["bundles_saved"] += 1
 
                 if self._payload_type(bundle) == "confirmation_order":

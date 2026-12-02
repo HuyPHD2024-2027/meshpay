@@ -4,6 +4,8 @@ Standalone scripts for Wi-Fi 6 airtime calibration and publication plotting from
 
 ## Key Scripts
 
+Run `python3 scripts/plot_campaign_t_networking.py` from the repository root to regenerate the five [Campaign T networking figures](../figures/campaign_t/networking/) and their per-seed values from the verified CSV and compressed payment traces.
+
 * **[`calibrate_wifi6_exchange.py`](calibrate_wifi6_exchange.py)**: Measures live compact-JSON wire byte exactness (`0 B` error) and exchange durations in both rootless `--mode loopback` and privileged `--mode mininet` (2-node contention-free and 3-node contending 802.11ax runs), compares against [`../analysis/wifi6_airtime.py`](../analysis/wifi6_airtime.py), and optionally updates Slide 9's LaTeX calibration table (`--update-slides`).
 * **[`plot_btvn_liveness_line_figures.py`](plot_btvn_liveness_line_figures.py)**: Exports PDF, 300-DPI PNG, and summary CSV tables from completed `results/btvn_suite/` runs:
   * `L1a_mobility_uniform_survival` / `L1b_mobility_mixed_survival`: Uncertified order survival over $t \in [0, 120]\text{ s}$ across uniform and heterogeneous speeds.

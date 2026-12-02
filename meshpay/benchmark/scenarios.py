@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from mininet.log import info
 from mn_wifi.link import adhoc, mesh, wmediumd
@@ -11,6 +12,7 @@ from mn_wifi.net import Mininet_wifi
 from meshpay.benchmark.payment_config import MeshPayBenchmarkConfig
 from meshpay.benchmark.wifi6_emulation import (
     apply_wifi6_station_calibration,
+    verify_adhoc_ibss_joined,
     wmediumd_wifi6_env,
 )
 from meshpay.offline.nodes.client import Client
@@ -249,6 +251,23 @@ def create_meshpay_nodes(
 
     return clients, authorities
 
+def _effective_link_txpower(node, wifi_mode: str) -> int | None:
+    """Return effective txpower for non-legacy Wi-Fi modes, compensating 5 GHz free-space loss."""
+    if wifi_mode == "g":
+        return None
+    wintfs = getattr(node, "wintfs", None)
+    raw = getattr(wintfs.get(0), "txpower", None) if isinstance(wintfs, dict) else None
+    if not raw:
+        return None
+    txp = int(raw)
+    # GetPowerGivenRange solves for 0 dB SNR and clamps both 2.4 GHz g (-9.1 dBm)
+    # and 5.18 GHz ax5 (-2.6 dBm) to 1 dBm; +6 dB offsets 20*log10(5.18/2.432) = 6.56 dB
+    # so 5 GHz ad-hoc keeps the same 24-30 m link margin as 2.4 GHz g.
+    if wifi_mode == "ax5" and txp == 1:
+        return 7
+    return txp
+
+
 def add_wireless_links(
     net: Mininet_wifi,
     nodes,
@@ -260,17 +279,20 @@ def add_wireless_links(
     ht_cap = "HT40+" if (wifi_mode == "g" or bw_mhz >= 40) else "HT20"
     for node in nodes:
         intf = f"{node.name}-wlan0"
+        eff_txp = _effective_link_txpower(node, wifi_mode)
 
         if medium == "adhoc":
-            net.addLink(
-                node,
-                cls=adhoc,
-                intf=intf,
-                ssid="meshpayOfflineBench",
-                mode=wifi_mode,
-                channel=channel,
-                ht_cap=ht_cap,
-            )
+            adhoc_kwargs: dict[str, Any] = {
+                "cls": adhoc,
+                "intf": intf,
+                "ssid": "meshpayOfflineBench",
+                "mode": wifi_mode,
+                "channel": channel,
+                "ht_cap": ht_cap,
+            }
+            if eff_txp is not None:
+                adhoc_kwargs["txpower"] = eff_txp
+            net.addLink(node, **adhoc_kwargs)
 
         elif medium == "mesh":
             mesh_kwargs: dict[str, Any] = {
@@ -281,11 +303,8 @@ def add_wireless_links(
                 "channel": channel,
                 "ht_cap": ht_cap,
             }
-            if wifi_mode != "g":
-                wintfs = getattr(node, "wintfs", None)
-                txp = getattr(wintfs.get(0), "txpower", None) if isinstance(wintfs, dict) else None
-                if txp:
-                    mesh_kwargs["txpower"] = txp
+            if eff_txp is not None:
+                mesh_kwargs["txpower"] = eff_txp
             net.addLink(node, **mesh_kwargs)
 
 def configure_mobility(
@@ -323,8 +342,10 @@ def create_wireless_network(config: MeshPayBenchmarkConfig, byzantine_metadata: 
     wifi_mode = getattr(config, "wifi_mode", "g")
     channel = getattr(config, "channel", 5)
     bw_mhz = getattr(config, "bw_mhz", 20)
+    log_dir = getattr(config, "log_dir", None)
+    stats_file = (Path(log_dir) / "wmediumd_stats.json") if log_dir else None
 
-    with wmediumd_wifi6_env(wifi_mode, bw_mhz=bw_mhz):
+    with wmediumd_wifi6_env(wifi_mode, bw_mhz=bw_mhz, stats_file=stats_file):
         info("*** Configuring nodes\n")
         net.configureNodes()
 
@@ -354,11 +375,17 @@ def create_wireless_network(config: MeshPayBenchmarkConfig, byzantine_metadata: 
 
         info("*** Building network\n")
         net.build()
-    if wifi_mode != "g":
-        apply_wifi6_station_calibration(
-            nodes,
-            wifi_mode=wifi_mode,
-            channel=channel,
-            bw_mhz=bw_mhz,
-        )
+    try:
+        if config.medium == "adhoc":
+            verify_adhoc_ibss_joined(nodes, timeout_s=15.0)
+        if wifi_mode != "g":
+            apply_wifi6_station_calibration(
+                nodes,
+                wifi_mode=wifi_mode,
+                channel=channel,
+                bw_mhz=bw_mhz,
+            )
+    except Exception:
+        net.stop()
+        raise
     return net, clients, authorities

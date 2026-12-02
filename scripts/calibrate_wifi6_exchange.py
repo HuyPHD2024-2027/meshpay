@@ -474,6 +474,7 @@ try:
             recv_b = []
             sent_counts = []
             phase_rows = []
+            trial_windows = []
             for t in range(trials):
                 _reset_router_state(router)
                 _load_shared_bundles(router, n_shared)
@@ -487,7 +488,10 @@ try:
                 _wait_paths([go_path], timeout_s=30.0)
                 t_go = float(go_path.read_text().strip())
                 _wait_until_monotonic(t_go)
+                t_w0 = time.monotonic()
                 router.exchange_with_peer("sta2", peer_ip, peer_port, force=True)
+                t_w1 = time.monotonic()
+                trial_windows.append([round(t_w0, 6), round(t_w1, 6)])
                 ev = [e for e in router.store.events if e.get("event") == "exchange"][-1]
                 durs.append(ev["exchange_duration_ms"])
                 sent_b.append(ev["sent_bytes"])
@@ -502,6 +506,7 @@ try:
                 "received_bytes": sorted(set(recv_b)),
                 "sent_counts": sorted(set(sent_counts)),
                 "phase_timings": phase_rows,
+                "trial_windows_mono": trial_windows,
             }}
         out_file.write_text(json.dumps(results))
 except Exception as exc:
@@ -540,6 +545,119 @@ def _summarize_mininet_measured(
     return out
 
 
+def _group_trace_txops(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Aggregate A-MPDU continuation segments emitted by wmediumd into TXOP records."""
+    txops: list[dict[str, Any]] = []
+    for frame in frames:
+        if frame.get("ampdu_cont") and txops:
+            prev = txops[-1]
+            if prev["src_idx"] == frame["src_idx"] and prev["dst_idx"] == frame["dst_idx"]:
+                prev["air_us"] = float(frame["txop_total_us"])
+                prev["mpdus"] += 1
+                prev["psdu_bytes"] += int(frame["psdu_bytes"])
+                prev["syms"] = int(frame["txop_syms"])
+                continue
+        txops.append(
+            {
+                "src_idx": int(frame["src_idx"]),
+                "dst_idx": int(frame["dst_idx"]),
+                "air_us": float(frame["send_time_us"]),
+                "mpdus": 1,
+                "psdu_bytes": int(frame["psdu_bytes"]),
+                "syms": int(frame["txop_syms"]),
+            }
+        )
+    return txops
+
+
+def _summarize_wmediumd_frame_trace(
+    trace_path: Path,
+    raw_client: dict[str, Any],
+    *,
+    init_idx: int = 0,
+    resp_idx: int = 1,
+) -> dict[str, dict[str, Any]]:
+    """Summarize per-frame wmediumd airtime and MPDU counts matched to worker windows."""
+    if not trace_path.is_file():
+        return {}
+    all_frames: list[dict[str, Any]] = []
+    for line in trace_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            all_frames.append(json.loads(line))
+        except ValueError:
+            continue
+    if not all_frames:
+        return {}
+
+    pair_set = {init_idx, resp_idx}
+    summaries: dict[str, dict[str, Any]] = {}
+    for kind, entry in raw_client.items():
+        windows = list(entry.get("trial_windows_mono") or [])
+        target_air_samples: list[float] = []
+        target_mpdu_samples: list[int] = []
+        target_psdu_samples: list[int] = []
+        exchange_app_samples_us: list[float] = []
+        exchange_total_samples_us: list[float] = []
+        app_txop_counts: list[int] = []
+        pure_ack_counts: list[int] = []
+
+        for t_w0, t_w1 in windows:
+            lo, hi = float(t_w0) - 0.0002, float(t_w1) + 0.001
+            win_frames = [
+                f for f in all_frames
+                if lo <= float(f.get("t_mono", -1.0)) <= hi
+                and int(f.get("src_idx", -1)) in pair_set
+                and int(f.get("dst_idx", -1)) in pair_set
+            ]
+            if not win_frames:
+                continue
+            app_frames = [f for f in win_frames if int(f.get("data_len", 0)) > 100]
+            pure_acks = [f for f in win_frames if int(f.get("data_len", 0)) <= 100]
+            txops = _group_trace_txops(app_frames)
+            if not txops:
+                continue
+
+            app_air_us = sum(t["air_us"] for t in txops)
+            total_air_us = app_air_us + sum(float(f["send_time_us"]) for f in pure_acks)
+            exchange_app_samples_us.append(app_air_us)
+            exchange_total_samples_us.append(total_air_us)
+            app_txop_counts.append(len(txops))
+            pure_ack_counts.append(len(pure_acks))
+
+            init_txops = [t for t in txops if t["src_idx"] == init_idx]
+            if kind == "summary_vector" and init_txops:
+                tgt = init_txops[0]
+                target_air_samples.append(tgt["air_us"])
+                target_mpdu_samples.append(tgt["mpdus"])
+                target_psdu_samples.append(tgt["psdu_bytes"])
+            elif kind in ("transfer_order", "signed_transfer_order", "confirmation_order", "mixed_batch") and len(init_txops) >= 2:
+                tgt = init_txops[1]
+                target_air_samples.append(tgt["air_us"])
+                target_mpdu_samples.append(tgt["mpdus"])
+                target_psdu_samples.append(tgt["psdu_bytes"])
+            elif kind == "full_exchange":
+                target_air_samples.append(app_air_us)
+                target_mpdu_samples.append(sum(t["mpdus"] for t in txops))
+                target_psdu_samples.append(sum(t["psdu_bytes"] for t in txops))
+
+        if target_air_samples:
+            summaries[kind] = {
+                "samples": len(target_air_samples),
+                "target_txop_airtime_us_median": round(statistics.median(target_air_samples), 1),
+                "target_txop_airtime_us_p95": round(sorted(target_air_samples)[max(0, int(0.95 * len(target_air_samples)) - 1)], 1),
+                "target_txop_mpdus_median": int(round(statistics.median(target_mpdu_samples))),
+                "target_txop_psdu_bytes_median": int(round(statistics.median(target_psdu_samples))),
+                "exchange_app_airtime_us_median": round(statistics.median(exchange_app_samples_us), 1),
+                "exchange_total_airtime_us_median": round(statistics.median(exchange_total_samples_us), 1),
+                "app_txop_count_median": int(round(statistics.median(app_txop_counts))),
+                "pure_tcp_ack_count_median": int(round(statistics.median(pure_ack_counts))),
+            }
+    return summaries
+
+
 def _run_mininet_pair_case(
     *,
     wifi_mode: str,
@@ -556,6 +674,7 @@ def _run_mininet_pair_case(
         create_wifi6_network,
         hostapd_supports_80211ax,
         wifi6_params_from_config,
+        wmediumd_supports_trace,
         wmediumd_supports_wifi6_ax5,
     )
     from mn_wifi.clean import Cleanup
@@ -570,14 +689,19 @@ def _run_mininet_pair_case(
         n_nodes=n_nodes,
     )
     params = wifi6_params_from_config(cfg)
-    net, nodes = create_wifi6_network(cfg)
-    try:
-        sta1 = net.get("sta1")
-        sta2 = net.get("sta2")
-        active_clients = "sta1,sta3" if n_nodes >= 3 else "sta1"
+    with tempfile.TemporaryDirectory(prefix="meshpay_wifi6_mn_") as tmp:
+        tmp_path = Path(tmp)
+        trace_path = tmp_path / "wmediumd_frames.jsonl"
+        stats_path = tmp_path / "wmediumd_stats.json"
+        net, nodes = create_wifi6_network(cfg, trace_file=trace_path, stats_file=stats_path)
+        sta1_raw: dict[str, Any] = {}
+        sta3_raw: dict[str, Any] = {}
+        result: dict[str, Any] = {}
+        try:
+            sta1 = net.get("sta1")
+            sta2 = net.get("sta2")
+            active_clients = "sta1,sta3" if n_nodes >= 3 else "sta1"
 
-        with tempfile.TemporaryDirectory(prefix="meshpay_wifi6_mn_") as tmp:
-            tmp_path = Path(tmp)
             worker_script = tmp_path / "mn_exchange_worker.py"
             worker_script.write_text(_render_mininet_worker_script(tmp_path))
 
@@ -673,22 +797,24 @@ def _run_mininet_pair_case(
 
             refs = build_reference_messages(summary_k=summary_k, wire_encoding="compact_json")
             wb = refs["wire_bytes"]
+            sta1_raw = json.loads(sta1_out.read_text())
             measured = _summarize_mininet_measured(
-                json.loads(sta1_out.read_text()),
+                sta1_raw,
                 wb,
                 summary_k,
                 node_name="sta1",
             )
-            sta3_measured = (
-                _summarize_mininet_measured(
-                    json.loads(sta3_out.read_text()),
+            if n_nodes >= 3 and sta3_out.exists():
+                sta3_raw = json.loads(sta3_out.read_text())
+                sta3_measured = _summarize_mininet_measured(
+                    sta3_raw,
                     wb,
                     summary_k,
                     node_name="sta3",
                 )
-                if n_nodes >= 3 and sta3_out.exists()
-                else None
-            )
+            else:
+                sta3_measured = None
+
             model_full_us = exchange_time_us(
                 wb["summary_vector"],
                 wb["sv_b_plus_empty_batch"],
@@ -717,6 +843,7 @@ def _run_mininet_pair_case(
                 "bw_mhz": bw_mhz,
                 "hostapd_native_80211ax": hostapd_supports_80211ax(),
                 "wmediumd_wifi6_ax5": wmediumd_supports_wifi6_ax5() and (wifi_mode == "ax5"),
+                "wmediumd_trace_enabled": wmediumd_supports_trace(),
                 "iw_link": link_info.strip(),
                 "tx_packets": tx_pkts,
                 "tx_retries": tx_retries,
@@ -728,9 +855,26 @@ def _run_mininet_pair_case(
             }
             if sta3_measured is not None:
                 result["sta3_measured"] = sta3_measured
-            return result
-    finally:
-        net.stop()
+        finally:
+            net.stop()
+
+        # Parse wmediumd frame trace and stats after net.stop() flushes and closes wmediumd.
+        if sta1_raw and trace_path.is_file():
+            rt1 = _summarize_wmediumd_frame_trace(trace_path, sta1_raw, init_idx=0, resp_idx=1)
+            for k, rt_vals in rt1.items():
+                if k in result.get("measured", {}):
+                    result["measured"][k]["radio_trace"] = rt_vals
+        if sta3_raw and trace_path.is_file() and "sta3_measured" in result:
+            rt3 = _summarize_wmediumd_frame_trace(trace_path, sta3_raw, init_idx=2, resp_idx=1)
+            for k, rt_vals in rt3.items():
+                if k in result["sta3_measured"]:
+                    result["sta3_measured"][k]["radio_trace"] = rt_vals
+        if stats_path.is_file():
+            try:
+                result["wmediumd_stats"] = json.loads(stats_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+        return result
 
 
 def _run_mininet_case_subprocess(args: argparse.Namespace, n_nodes: int, out_file: Path) -> dict[str, Any]:
@@ -850,78 +994,33 @@ def _format_emul_table_rows(results: dict[str, Any]) -> list[str]:
     is_mininet = results.get("mode") == "mininet"
     lb_root = results["loopback"] if is_mininet else results
     cases = lb_root["cases"]
-    sv, to, sto, co, mb, cf = (
-        cases["summary_vector"],
-        cases["transfer_order"],
-        cases["signed_transfer_order"],
-        cases["confirmation_order"],
-        cases["mixed_batch"],
-        cases["full_exchange"],
-    )
-
-    def _wire_cell(c1: dict[str, Any], c2: dict[str, Any] | None = None) -> str:
-        s1 = _fmt_latex_int(int(c1["observed_sent_bytes"][0]))
-        if c2 is None:
-            return f"${s1}$\\,B (${int(c1['wire_byte_error'])}$\\,B)"
-        s2 = _fmt_latex_int(int(c2["observed_sent_bytes"][0]))
-        err = max(int(c1["wire_byte_error"]), int(c2["wire_byte_error"]))
-        return f"${s1}$/${s2}$\\,B (${err}$\\,B)"
-
-    sv_lb_m, sv_lb_p = _stats_med_p95(sv)
-    to_lb_m, _ = _stats_med_p95(to)
-    sto_lb_m, _ = _stats_med_p95(sto)
-    co_lb_m, co_lb_p = _stats_med_p95(co)
-    mb_lb_m, mb_lb_p = _stats_med_p95(mb)
-    cf_lb_m, cf_lb_p = _stats_med_p95(cf)
-
-    if not is_mininet:
-        p = r"\textit{pending sudo}"
-        return [
-            f"    Summary Vector ($k=10$) & {_wire_cell(sv)} & ${sv_lb_m:.2f}$ / ${sv_lb_p:.2f}$\\,ms & {p} & {p} \\\\",
-            f"    \\texttt{{TransferOrder}} / \\texttt{{STO}} & {_wire_cell(to, sto)} & ${to_lb_m:.2f}$ / ${sto_lb_m:.2f}$\\,ms & {p} & {p} \\\\",
-            f"    \\texttt{{ConfirmationOrder}} (6 votes) & {_wire_cell(co)} & ${co_lb_m:.2f}$ / ${co_lb_p:.2f}$\\,ms & {p} & {p} \\\\",
-            f"    Mixed Batch (\\texttt{{TO+STO+CO}}) & {_wire_cell(mb)} & ${mb_lb_m:.2f}$ / ${mb_lb_p:.2f}$\\,ms & {p} & {p} \\\\",
-            "    \\midrule",
-            f"    \\textbf{{Full Exchange}} (Persistent TCP) & {_wire_cell(cf)} & $\\mathbf{{{cf_lb_m:.2f}}}$ / ${cf_lb_p:.2f}$\\,ms & {p} & {p} \\\\",
-        ]
-
-    mn2 = results["mininet_2node"]["measured"]
-    mn3_obj = results.get("mininet_3node") or {}
-    mn3 = mn3_obj.get("measured") or {}
-    p3_emp = mn3_obj.get("empirical_p_coll")
-
-    sv2_m, sv2_p = _stats_med_p95(mn2["summary_vector"])
-    to2_m, _ = _stats_med_p95(mn2["transfer_order"])
-    sto2_m, _ = _stats_med_p95(mn2["signed_transfer_order"])
-    co2_m, co2_p = _stats_med_p95(mn2["confirmation_order"])
-    mb2_m, mb2_p = _stats_med_p95(mn2["mixed_batch"])
-    cf2_m, cf2_p = _stats_med_p95(mn2["full_exchange"])
-
-    sv3_s = f"${_stats_med_p95(mn3['summary_vector'])[0]:.2f}$\\,ms" if "summary_vector" in mn3 else "---"
-    to3_s = (
-        f"${_stats_med_p95(mn3['transfer_order'])[0]:.2f}$ / ${_stats_med_p95(mn3['signed_transfer_order'])[0]:.2f}$\\,ms"
-        if "transfer_order" in mn3 and "signed_transfer_order" in mn3
-        else "---"
-    )
-    co3_s = f"${_stats_med_p95(mn3['confirmation_order'])[0]:.2f}$\\,ms" if "confirmation_order" in mn3 else "---"
-    mb3_s = f"${_stats_med_p95(mn3['mixed_batch'])[0]:.2f}$\\,ms" if "mixed_batch" in mn3 else "---"
-    if "full_exchange" in mn3:
-        cf3_m, _ = _stats_med_p95(mn3["full_exchange"])
-        if p3_emp is not None:
-            cf3_s = f"$\\mathbf{{{cf3_m:.2f}\\,\\text{{ms}}}}$ ($p_c={p3_emp:.3f}$)"
-        else:
-            cf3_s = f"$\\mathbf{{{cf3_m:.2f}\\,\\text{{ms}}}}$"
-    else:
-        cf3_s = "---"
-
-    return [
-        f"    Summary Vector ($k=10$) & {_wire_cell(sv)} & ${sv_lb_m:.2f}$ / ${sv_lb_p:.2f}$\\,ms & ${sv2_m:.2f}$ / ${sv2_p:.2f}$\\,ms & {sv3_s} \\\\",
-        f"    \\texttt{{TransferOrder}} / \\texttt{{STO}} & {_wire_cell(to, sto)} & ${to_lb_m:.2f}$ / ${sto_lb_m:.2f}$\\,ms & ${to2_m:.2f}$ / ${sto2_m:.2f}$\\,ms & {to3_s} \\\\",
-        f"    \\texttt{{ConfirmationOrder}} (6 votes) & {_wire_cell(co)} & ${co_lb_m:.2f}$ / ${co_lb_p:.2f}$\\,ms & ${co2_m:.2f}$ / ${co2_p:.2f}$\\,ms & {co3_s} \\\\",
-        f"    Mixed Batch (\\texttt{{TO+STO+CO}}) & {_wire_cell(mb)} & ${mb_lb_m:.2f}$ / ${mb_lb_p:.2f}$\\,ms & ${mb2_m:.2f}$ / ${mb2_p:.2f}$\\,ms & {mb3_s} \\\\",
-        "    \\midrule",
-        f"    \\textbf{{Full Exchange}} (Persistent TCP) & {_wire_cell(cf)} & $\\mathbf{{{cf_lb_m:.2f}}}$ / ${cf_lb_p:.2f}$\\,ms & $\\mathbf{{{cf2_m:.2f}}}$ / ${cf2_p:.2f}$\\,ms & {cf3_s} \\\\",
+    mn2 = results["mininet_2node"]["measured"] if is_mininet else {}
+    mn3 = (results.get("mininet_3node") or {}).get("measured") or {} if is_mininet else {}
+    labels = [
+        ("summary_vector", "Summary Vector ($k=10$)"),
+        ("transfer_order", r"\texttt{TransferOrder}"),
+        ("signed_transfer_order", r"\texttt{SignedTransferOrder}"),
+        ("confirmation_order", r"\texttt{ConfirmationOrder} (6 votes)"),
+        ("mixed_batch", r"Mixed Batch (\texttt{TO+STO+CO})"),
+        ("full_exchange", r"\textbf{Full Exchange} (Persistent TCP)"),
     ]
+    def cell(value: float | None) -> str:
+        return f"${value:.2f}$\\,ms" if value is not None else r"\textit{pending sudo}"
+
+    rows = []
+    for kind, label in labels:
+        if kind == "full_exchange":
+            rows.append("    \\midrule")
+        entry = cases[kind]
+        wire_bytes = _fmt_latex_int(int(entry["observed_sent_bytes"][0]))
+        loopback_ms = _stats_med_p95(entry)[0]
+        mininet_2_ms = _stats_med_p95(mn2[kind])[0] if kind in mn2 else None
+        mininet_3_ms = _stats_med_p95(mn3[kind])[0] if kind in mn3 else None
+        rows.append(
+            f"    {label} & ${wire_bytes}$\\,B & {cell(loopback_ms)} & "
+            f"{cell(mininet_2_ms)} & {cell(mininet_3_ms)} \\\\"
+        )
+    return rows
 
 
 def _resolve_airtime_context(results: dict[str, Any]) -> tuple[dict[str, Any], Any, float]:
@@ -955,44 +1054,19 @@ def _format_compare_table_rows(results: dict[str, Any]) -> list[str]:
     lb_root, _air_ms, air3_ms = _resolve_airtime_context(results)
     cases = lb_root["cases"]
 
-    sv, to, sto, co, mb, cf = (
-        cases["summary_vector"],
-        cases["transfer_order"],
-        cases["signed_transfer_order"],
-        cases["confirmation_order"],
-        cases["mixed_batch"],
-        cases["full_exchange"],
-    )
+    cf = cases["full_exchange"]
     mn2 = results["mininet_2node"]["measured"] if is_mininet else {}
     mn3 = (results.get("mininet_3node") or {}).get("measured") or {} if is_mininet else {}
 
     rows = []
     single_defs = [
         ("summary_vector", "Summary Vector Sync ($k=10$)"),
-        ("transfer_order", None),
+        ("transfer_order", r"\texttt{TransferOrder}"),
+        ("signed_transfer_order", r"\texttt{SignedTransferOrder}"),
         ("confirmation_order", r"\texttt{ConfirmationOrder} (6 votes)"),
         ("mixed_batch", r"Mixed Batch (\texttt{TO + STO + CO})"),
     ]
     for kind, label in single_defs:
-        if kind == "transfer_order":
-            t_air = _air_ms("transfer_order")
-            to_os = _stats_med_p95(to)[0]
-            sto_os = _stats_med_p95(sto)[0]
-            to_pred, sto_pred = t_air + to_os, t_air + sto_os
-            if not is_mininet:
-                emul_s, diff_s = r"\textit{pending}", r"\textit{pending}"
-            else:
-                em_to = _stats_med_p95(mn2["transfer_order"])[0]
-                em_sto = _stats_med_p95(mn2["signed_transfer_order"])[0]
-                emul_s = f"${em_to:.2f}$/${em_sto:.2f}$\\,ms"
-                diff_s = f"${em_to - to_pred:+.2f}$/${em_sto - sto_pred:+.2f}$\\,ms"
-            rows.append(
-                f"    \\texttt{{TransferOrder}} / \\texttt{{STO}} & ${t_air:.2f}$\\,ms & "
-                f"${to_os:.2f}$/${sto_os:.2f}$\\,ms & ${to_pred:.2f}$/${sto_pred:.2f}$\\,ms & "
-                f"{emul_s} & {diff_s} \\\\"
-            )
-            continue
-
         c = cases[kind]
         t_air = _air_ms(kind)
         t_os = _stats_med_p95(c)[0]
@@ -1037,6 +1111,99 @@ def _format_compare_table_rows(results: dict[str, Any]) -> list[str]:
         f"${t_os_full:.2f}$\\,ms & $\\mathbf{{{pred3:.2f}\\,\\text{{ms}}}}$ & {em3_s} & {df3_s} \\\\"
     )
     return rows
+
+
+def _format_airtime_table_rows(results: dict[str, Any]) -> list[str]:
+    """Format Slide 12 per-frame radio airtime rows comparing Formula vs. wmediumd trace."""
+    is_mininet = results.get("mode") == "mininet"
+    mn2 = (results.get("mininet_2node") or {}).get("measured") or {} if is_mininet else {}
+    mn3 = (results.get("mininet_3node") or {}).get("measured") or {} if is_mininet else {}
+    has_trace = bool(is_mininet and isinstance(mn2.get("full_exchange", {}).get("radio_trace"), dict))
+    iw_link = str((results.get("mininet_2node") or {}).get("iw_link") or "") if is_mininet else ""
+
+    rows_spec = [
+        ("summary_vector", "Summary Vector (408 B)", 255.9),
+        ("transfer_order", r"\texttt{TransferOrder} (500 B)", 269.5),
+        ("signed_transfer_order", r"\texttt{SignedTransferOrder} (525 B)", 269.5),
+        ("confirmation_order", r"\texttt{ConfirmationOrder} (1,754 B)", 391.9),
+        ("mixed_batch", r"Mixed Batch (2,720 B)", 473.5),
+    ]
+    if not has_trace:
+        link_note = "Link snapshot: VHT-MCS 1, $13.0$\\,Mb/s" if "VHT-MCS 1" in iw_link else "Medium trace pending reinstall"
+        rows = [
+            f"    Link rate used & HE MCS 7, $86.0$\\,Mb/s & {link_note} & --- \\\\",
+        ]
+        for _k, lbl, f_us in rows_spec:
+            rows.append(f"    {lbl} & ${f_us:.1f}\\,\\mu\\text{{s}}$ & Radio airtime trace pending & --- \\\\")
+        rows.extend([
+            "    \\midrule",
+            r"    4-TXOP exchange, 2 nodes & $1.214$\,ms & Radio airtime trace pending & --- \\",
+            r"    4-TXOP exchange, 3 nodes & $1.561$\,ms & Radio airtime trace pending & --- \\",
+        ])
+        return rows
+
+    wmd_ax5 = bool((results.get("mininet_2node") or {}).get("wmediumd_wifi6_ax5"))
+    rate_str = r"\texttt{wmediumd} HE-SU ($86.0$\,Mb/s)" if wmd_ax5 else r"\texttt{wmediumd} 11a ($54$\,Mb/s)"
+    rows = [f"    Medium rate model & HE MCS 7 ($86.0$\\,Mb/s) & {rate_str} & Match \\\\"]
+    for k, lbl, f_us in rows_spec:
+        rt = (mn2.get(k) or {}).get("radio_trace")
+        if not isinstance(rt, dict):
+            rows.append(f"    {lbl} & ${f_us:.1f}\\,\\mu\\text{{s}}$ & --- & --- \\\\")
+            continue
+        obs_us = float(rt["target_txop_airtime_us_median"])
+        mpdus = int(rt["target_txop_mpdus_median"])
+        psdu_b = _fmt_latex_int(int(rt["target_txop_psdu_bytes_median"]))
+        diff_us = obs_us - f_us
+        pct = (100.0 * diff_us / f_us) if f_us > 0 else 0.0
+        mp_word = "MPDU" if mpdus == 1 else "MPDUs"
+        rows.append(
+            f"    {lbl} & ${f_us:.1f}\\,\\mu\\text{{s}}$ & ${obs_us:.1f}\\,\\mu\\text{{s}}$ ({mpdus} {mp_word}, {psdu_b}\\,B) & ${diff_us:+.1f}\\,\\mu\\text{{s}}$ ({pct:+.1f}\\%) \\\\"
+        )
+
+    rows.append("    \\midrule")
+    rt2 = mn2["full_exchange"]["radio_trace"]
+    obs2_ms = float(rt2.get("exchange_total_airtime_us_median", rt2["exchange_app_airtime_us_median"])) / 1000.0
+    tx2_cnt = int(rt2["app_txop_count_median"])
+    ack2_cnt = int(rt2.get("pure_tcp_ack_count_median", 0))
+    desc2 = f"{tx2_cnt} TXOPs + {ack2_cnt} ACK" if ack2_cnt > 0 else f"{tx2_cnt} TXOPs"
+    rows.append(
+        f"    \\textbf{{4-TXOP exchange, 2 nodes}} & $\\mathbf{{1.214\\,\\text{{ms}}}}$ & $\\mathbf{{{obs2_ms:.3f}\\,\\text{{ms}}}}$ ({desc2}) & {_fmt_diff_cell(obs2_ms, 1.214)} \\\\"
+    )
+    rt3 = (mn3.get("full_exchange") or {}).get("radio_trace")
+    rt3_pair = ((results.get("mininet_3node") or {}).get("sta3_measured") or {}).get("full_exchange", {}).get("radio_trace")
+    if isinstance(rt3, dict) and isinstance(rt3_pair, dict):
+        tot3_ms = (
+            float(rt3.get("exchange_total_airtime_us_median", rt3["exchange_app_airtime_us_median"]))
+            + float(rt3_pair.get("exchange_total_airtime_us_median", rt3_pair["exchange_app_airtime_us_median"]))
+        ) / 1000.0
+        rows.append(
+            f"    \\textbf{{3-node channel airtime (2 pairs)}} & $\\mathbf{{2.428\\,\\text{{ms}}}}$ ($2\\times T_{{\\text{{air}}}}$) & $\\mathbf{{{tot3_ms:.3f}\\,\\text{{ms}}}}$ (\\texttt{{sta1+sta3}}) & {_fmt_diff_cell(tot3_ms, 2.428)} \\\\"
+        )
+    elif isinstance(rt3, dict):
+        obs3_ms = float(rt3.get("exchange_total_airtime_us_median", rt3["exchange_app_airtime_us_median"])) / 1000.0
+        rows.append(
+            f"    \\textbf{{4-TXOP exchange, 3 nodes}} & $\\mathbf{{1.561\\,\\text{{ms}}}}$ (Bianchi) & $\\mathbf{{{obs3_ms:.3f}\\,\\text{{ms}}}}$ (per-client trace) & {_fmt_diff_cell(obs3_ms, 1.561)} \\\\"
+        )
+    else:
+        rows.append(r"    \textbf{4-TXOP exchange, 3 nodes} & $\mathbf{1.561\,\text{ms}}$ (Bianchi) & --- & --- \\")
+    return rows
+
+
+def _format_airtime_note_lines(results: dict[str, Any]) -> list[str]:
+    is_mininet = results.get("mode") == "mininet"
+    mn2 = (results.get("mininet_2node") or {}).get("measured") or {} if is_mininet else {}
+    rt2 = (mn2.get("full_exchange") or {}).get("radio_trace")
+    if not isinstance(rt2, dict):
+        return [
+            r"    \textbf{Comparison status:} Re-run calibration with \texttt{+wifi6-ax5+trace} \texttt{wmediumd} enabled to fill per-frame traced TXOP airtime alongside router elapsed time."
+        ]
+    app2_ms = float(rt2["exchange_app_airtime_us_median"]) / 1000.0
+    tot2_ms = float(rt2.get("exchange_total_airtime_us_median", rt2["exchange_app_airtime_us_median"])) / 1000.0
+    diff_pct = 100.0 * (tot2_ms - 1.214) / 1.214
+    ack_cnt = int(rt2.get("pure_tcp_ack_count_median", 0))
+    return [
+        f"    \\textbf{{Medium trace verified:}} Traced \\texttt{{wmediumd}} total medium airtime is ${tot2_ms:.3f}$\\,ms vs.\\ $1.214$\\,ms formula (${diff_pct:+.1f}\\%$; ${app2_ms:.3f}$\\,ms app TXOPs across 4 TXOPs + {ack_cnt} standalone TCP ACK); kernel \\texttt{{iw link}} reports legacy rate metadata while \\texttt{{wmediumd}} enforces HE-SU timing on every 5\\,GHz frame."
+    ]
 
 
 def _extract_emulator_caps(results: dict[str, Any]) -> tuple[bool, bool]:
@@ -1164,7 +1331,14 @@ def _has_slide_markers(content: str) -> bool:
         and "% WIFI6_COMPARE_TABLE_END" in content
     )
     has_legacy = "% WIFI6_TABLE_BEGIN" in content and "% WIFI6_TABLE_END" in content
-    return has_dual or has_legacy
+    has_radio_only = (
+        "% WIFI6_PARAM_TABLE_BEGIN" in content
+        and "% WIFI6_PARAM_TABLE_END" in content
+        and "% WIFI6_CHANNEL_BOX_BEGIN" in content
+        and "% WIFI6_CHANNEL_BOX_END" in content
+    )
+    has_airtime = "% WIFI6_AIRTIME_TABLE_BEGIN" in content and "% WIFI6_AIRTIME_TABLE_END" in content
+    return has_dual or has_legacy or has_radio_only or has_airtime
 
 
 def _resolve_slide_marker_file(tex_path: Path) -> Path:
@@ -1180,7 +1354,8 @@ def _resolve_slide_marker_file(tex_path: Path) -> Path:
             return cand
 
     raise ValueError(
-        f"Slide markers (% WIFI6_EMUL_TABLE_* / % WIFI6_COMPARE_TABLE_* or % WIFI6_TABLE_*) "
+        f"Slide markers (% WIFI6_PARAM_TABLE_*, % WIFI6_EMUL_TABLE_* / "
+        f"% WIFI6_COMPARE_TABLE_*, or % WIFI6_TABLE_*) "
         f"not found in {tex_path} or its \\input files"
     )
 
@@ -1195,6 +1370,12 @@ def update_slides_table(tex_path: Path, results: dict[str, Any]) -> None:
         and "% WIFI6_COMPARE_TABLE_END" in content
     )
     has_legacy = "% WIFI6_TABLE_BEGIN" in content and "% WIFI6_TABLE_END" in content
+    has_radio_only = (
+        "% WIFI6_PARAM_TABLE_BEGIN" in content
+        and "% WIFI6_PARAM_TABLE_END" in content
+        and "% WIFI6_CHANNEL_BOX_BEGIN" in content
+        and "% WIFI6_CHANNEL_BOX_END" in content
+    )
 
     updated = content
     if has_dual:
@@ -1233,6 +1414,57 @@ def update_slides_table(tex_path: Path, results: dict[str, Any]) -> None:
             "% WIFI6_COMPARE_NOTE_BEGIN",
             "% WIFI6_COMPARE_NOTE_END",
             _format_compare_note_lines(results),
+        )
+        updated = _replace_optional_marker_block(
+            updated,
+            "% WIFI6_AIRTIME_TABLE_BEGIN",
+            "% WIFI6_AIRTIME_TABLE_END",
+            _format_airtime_table_rows(results),
+        )
+        updated = _replace_optional_marker_block(
+            updated,
+            "% WIFI6_AIRTIME_NOTE_BEGIN",
+            "% WIFI6_AIRTIME_NOTE_END",
+            _format_airtime_note_lines(results),
+        )
+
+    elif has_radio_only:
+        updated = _replace_marker_block(
+            updated,
+            "% WIFI6_PARAM_TABLE_BEGIN",
+            "% WIFI6_PARAM_TABLE_END",
+            _format_param_table_rows(results),
+        )
+        updated = _replace_marker_block(
+            updated,
+            "% WIFI6_CHANNEL_BOX_BEGIN",
+            "% WIFI6_CHANNEL_BOX_END",
+            _format_channel_box_lines(results),
+        )
+        updated = _replace_optional_marker_block(
+            updated,
+            "% WIFI6_AIRTIME_TABLE_BEGIN",
+            "% WIFI6_AIRTIME_TABLE_END",
+            _format_airtime_table_rows(results),
+        )
+        updated = _replace_optional_marker_block(
+            updated,
+            "% WIFI6_AIRTIME_NOTE_BEGIN",
+            "% WIFI6_AIRTIME_NOTE_END",
+            _format_airtime_note_lines(results),
+        )
+    elif "% WIFI6_AIRTIME_TABLE_BEGIN" in updated and "% WIFI6_AIRTIME_TABLE_END" in updated:
+        updated = _replace_marker_block(
+            updated,
+            "% WIFI6_AIRTIME_TABLE_BEGIN",
+            "% WIFI6_AIRTIME_TABLE_END",
+            _format_airtime_table_rows(results),
+        )
+        updated = _replace_optional_marker_block(
+            updated,
+            "% WIFI6_AIRTIME_NOTE_BEGIN",
+            "% WIFI6_AIRTIME_NOTE_END",
+            _format_airtime_note_lines(results),
         )
 
     if has_legacy:

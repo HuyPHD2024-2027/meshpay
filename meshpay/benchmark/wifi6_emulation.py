@@ -14,7 +14,7 @@ import time
 from typing import Iterator, Tuple
 
 import pkg_resources
-from mininet.log import info
+from mininet.log import info, warn
 from mn_wifi.frequency import Frequency
 from mn_wifi.link import adhoc, hostapd_supports_option, wmediumd
 from mn_wifi.net import Mininet_wifi
@@ -162,8 +162,9 @@ def apply_wifi6_station_calibration(
     bw_mhz: int = 20,
     mcs: int = 7,
     nss: int = 1,
+    pin_bitrates: bool = False,
 ) -> None:
-    """Apply Wi-Fi 6 tc rate shaping and MCS pinning across ad-hoc/mesh benchmark stations."""
+    """Apply Wi-Fi 6 tc rate shaping and optional MCS pinning across ad-hoc/mesh benchmark stations."""
     cfg = WiFi6EmulationConfig(
         wifi_mode=wifi_mode,
         channel=channel,
@@ -182,7 +183,8 @@ def apply_wifi6_station_calibration(
             intf_name=_node_wireless_iface(node),
             include_netem_delay=False,
         )
-    pin_wifi6_bitrates(nodes, cfg)
+    if pin_bitrates:
+        pin_wifi6_bitrates(nodes, cfg)
 
 
 def compute_node_positions(cfg: WiFi6EmulationConfig) -> list[tuple[str, str]]:
@@ -226,19 +228,182 @@ def wmediumd_supports_wifi6_ax5() -> bool:
         return False
 
 
+@functools.lru_cache(maxsize=1)
+def wmediumd_supports_trace() -> bool:
+    """Return True if the installed wmediumd binary includes the ``+trace`` instrumentation."""
+    try:
+        proc = subprocess.run(
+            ["wmediumd", "-V"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=5,
+        )
+        return "+trace" in (proc.stdout or "")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _parse_global_regdomain(reg_get_output: str) -> str | None:
+    """Return the country code from the ``global`` section of ``iw reg get``."""
+    in_global = False
+    for raw_line in reg_get_output.splitlines():
+        line = raw_line.strip()
+        if not in_global:
+            if line == "global":
+                in_global = True
+            continue
+        if not line or line.startswith("phy#"):
+            break
+        match = re.match(r"^country\s+([A-Z0-9]{2}):", line)
+        if match:
+            return match.group(1)
+    return None
+
+
+def ensure_5ghz_regdomain(country: str | None = None) -> bool:
+    """Ensure global regulatory domain allows 5 GHz IBSS (channel 36 / 5180 MHz) when root."""
+    code = (country or os.environ.get("MESHPAY_REGDOMAIN", "US")).strip().upper()
+    if not code or os.geteuid() != 0:
+        return False
+    try:
+        cur = subprocess.run(
+            ["iw", "reg", "get"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=5,
+        )
+        if cur.returncode == 0 and _parse_global_regdomain(cur.stdout or "") == code:
+            return True
+        res = subprocess.run(
+            ["iw", "reg", "set", code],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=5,
+        )
+        if res.returncode == 0:
+            time.sleep(0.15)
+            info(f"*** Set global regulatory domain to {code} for 5 GHz IBSS\n")
+            return True
+        warn(f"Warning: 'iw reg set {code}' failed ({res.returncode}): {(res.stdout or '').strip()}\n")
+        return False
+    except (OSError, subprocess.SubprocessError) as exc:
+        warn(f"Warning: failed to ensure regulatory domain {code}: {exc}\n")
+        return False
+
+
+def verify_adhoc_ibss_joined(nodes: list, *, timeout_s: float = 15.0) -> None:
+    """Poll until every ad-hoc node reports ``Joined IBSS``, or raise immediately."""
+    if not nodes:
+        return
+    pending = [(node, _node_wireless_iface(node)) for node in nodes]
+    deadline = time.monotonic() + max(0.0, timeout_s)
+    last_links: dict[str, str] = {}
+
+    while pending:
+        still_pending: list[tuple[object, str]] = []
+        for node, iface in pending:
+            link_out = (node.cmd(f"iw dev {iface} link") or "").strip()
+            last_links[iface] = link_out
+            if "Joined IBSS" not in link_out:
+                still_pending.append((node, iface))
+        if not still_pending:
+            return
+        pending = still_pending
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+
+    details = []
+    for node, iface in pending[:3]:
+        link_now = last_links.get(iface, "(unavailable)")
+        info_now = (node.cmd(f"iw dev {iface} info") or "").strip()
+        details.append(f"{node.name} ({iface}):\n  link: {link_now}\n  info: {info_now}")
+    try:
+        reg_proc = subprocess.run(
+            ["iw", "reg", "get"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=5,
+        )
+        reg_lines = [
+            line for line in (reg_proc.stdout or "").splitlines()[:10]
+        ]
+        reg_summary = "\n".join(reg_lines) if reg_lines else "(empty)"
+    except (OSError, subprocess.SubprocessError) as exc:
+        reg_summary = f"(unavailable: {exc})"
+
+    unjoined_names = ", ".join(f"{n.name}/{iface}" for n, iface in pending)
+    raise RuntimeError(
+        f"{len(pending)}/{len(nodes)} ad-hoc node(s) failed to join IBSS within {timeout_s:.1f}s "
+        f"({unjoined_names}). On 5 GHz (channel 36 / 5180 MHz), Linux cfg80211 blocks IBSS on "
+        f"NO-IR/PASSIVE-SCAN channels when global regdomain is 00; ensure 'iw reg set US' (or FR) "
+        f"succeeds.\nGlobal regdomain:\n{reg_summary}\nSample unjoined nodes:\n"
+        + "\n".join(details)
+    )
+
+
 @contextmanager
-def wmediumd_wifi6_env(wifi_mode: str, bw_mhz: int = 20, mcs: int = 7) -> Iterator[None]:
-    """Set or clear opt-in ``WMEDIUMD_WIFI6_AX5`` environment variables while launching wmediumd."""
-    keys = ("WMEDIUMD_WIFI6_AX5", "WMEDIUMD_WIFI6_BW_MHZ", "WMEDIUMD_WIFI6_MCS")
+def wmediumd_wifi6_env(
+    wifi_mode: str,
+    bw_mhz: int = 20,
+    mcs: int = 7,
+    *,
+    spatial_reuse: bool = True,
+    spatial_reuse_cca_dbm: int | None = None,
+    trace_file: Path | None = None,
+    stats_file: Path | None = None,
+) -> Iterator[None]:
+    """Set or clear opt-in wmediumd Wi-Fi 6 & instrumentation environment variables."""
+    keys = (
+        "WMEDIUMD_WIFI6_AX5",
+        "WMEDIUMD_WIFI6_BW_MHZ",
+        "WMEDIUMD_WIFI6_MCS",
+        "WMEDIUMD_SPATIAL_REUSE",
+        "WMEDIUMD_SPATIAL_REUSE_CCA_DBM",
+        "WMEDIUMD_TRACE_FILE",
+        "WMEDIUMD_STATS_FILE",
+    )
     previous = {k: os.environ.get(k) for k in keys}
     try:
+        if wifi_mode in ("ax5", "ax"):
+            ensure_5ghz_regdomain()
         if wifi_mode == "ax5":
             os.environ["WMEDIUMD_WIFI6_AX5"] = "1"
             os.environ["WMEDIUMD_WIFI6_BW_MHZ"] = str(bw_mhz)
             os.environ["WMEDIUMD_WIFI6_MCS"] = str(mcs)
+            if spatial_reuse:
+                os.environ["WMEDIUMD_SPATIAL_REUSE"] = "1"
+                if spatial_reuse_cca_dbm is not None:
+                    os.environ["WMEDIUMD_SPATIAL_REUSE_CCA_DBM"] = str(spatial_reuse_cca_dbm)
+                else:
+                    os.environ.pop("WMEDIUMD_SPATIAL_REUSE_CCA_DBM", None)
+            else:
+                os.environ.pop("WMEDIUMD_SPATIAL_REUSE", None)
+                os.environ.pop("WMEDIUMD_SPATIAL_REUSE_CCA_DBM", None)
         else:
-            for k in keys:
+            for k in (
+                "WMEDIUMD_WIFI6_AX5",
+                "WMEDIUMD_WIFI6_BW_MHZ",
+                "WMEDIUMD_WIFI6_MCS",
+                "WMEDIUMD_SPATIAL_REUSE",
+                "WMEDIUMD_SPATIAL_REUSE_CCA_DBM",
+            ):
                 os.environ.pop(k, None)
+
+        if trace_file is not None:
+            os.environ["WMEDIUMD_TRACE_FILE"] = str(trace_file)
+        else:
+            os.environ.pop("WMEDIUMD_TRACE_FILE", None)
+
+        if stats_file is not None:
+            os.environ["WMEDIUMD_STATS_FILE"] = str(stats_file)
+        else:
+            os.environ.pop("WMEDIUMD_STATS_FILE", None)
+
         yield
     finally:
         for k, prev_val in previous.items():
@@ -341,6 +506,9 @@ def wait_wifi6_ready(
                     next_retry_idx += 1
                 time.sleep(0.25)
 
+    elif cfg.topology == "adhoc_calibrated":
+        verify_adhoc_ibss_joined(nodes, timeout_s=max(timeout_s, 15.0))
+
     for sta in clients:
         deadline = time.monotonic() + timeout_s
         while True:
@@ -361,7 +529,12 @@ def wait_wifi6_ready(
         sta.cmd("ping -c 15 -i 0.01 -s 512 -W 1 10.0.0.2 >/dev/null 2>&1")
 
 
-def create_wifi6_network(cfg: WiFi6EmulationConfig) -> Tuple[Mininet_wifi, list]:
+def create_wifi6_network(
+    cfg: WiFi6EmulationConfig,
+    *,
+    trace_file: Path | None = None,
+    stats_file: Path | None = None,
+) -> Tuple[Mininet_wifi, list]:
     """Build a Mininet-WiFi 802.11ax network for smartphone-like exchanges."""
     cfg.validate()
     GetPowerGivenRange.shadowing_seed = cfg.seed
@@ -393,7 +566,13 @@ def create_wifi6_network(cfg: WiFi6EmulationConfig) -> Tuple[Mininet_wifi, list]
             exp=cfg.propagation_exp,
             variance=cfg.shadowing_variance,
         )
-        with wmediumd_wifi6_env(cfg.wifi_mode, bw_mhz=cfg.bw_mhz, mcs=cfg.mcs):
+        with wmediumd_wifi6_env(
+            cfg.wifi_mode,
+            bw_mhz=cfg.bw_mhz,
+            mcs=cfg.mcs,
+            trace_file=trace_file,
+            stats_file=stats_file,
+        ):
             net.configureNodes()
 
             if cfg.topology == "softap_p2p":

@@ -119,6 +119,10 @@ class ProphetRouter(DTNRouter):
     # Routing hooks
     # ------------------------------------------------------------------
 
+    def _local_state_digest(self) -> Optional[str]:
+        """Disable store-digest skipping so encounters still refresh predictabilities."""
+        return None
+
     def summary_metadata(self) -> dict:
         with self._state_lock:
             self._age_predictabilities()

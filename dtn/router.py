@@ -201,6 +201,11 @@ class DTNRouter:
         self._last_attempt:    Dict[Tuple[str, str, int], float]     = {}
         self._backoff:         Dict[Tuple[str, str, int], float]     = {}
         self._exchange_slots   = threading.BoundedSemaphore(max(1, self.max_parallel_exchanges))
+        # Bound scheduled workers as well as active exchanges. A large peer
+        # list must not create one thread per candidate on every new bundle.
+        self._schedule_slots = threading.BoundedSemaphore(max(1, self.max_parallel_exchanges))
+        self._scheduled_mu = threading.Lock()
+        self._scheduled_peers: Set[Tuple[str, str, int]] = set()
         self._incoming_exchange_slots = threading.BoundedSemaphore(
             max(1, int(max_inbound_exchanges))
         )
@@ -232,6 +237,18 @@ class DTNRouter:
         # ---- discovery state ----------------------------------------------
         self._seen_discovery_nonces: Dict[str, float] = {}
         self.peers: Dict[str, str] = {}
+        self.adhoc_peer_ttl = max(3.0 * self.discovery_interval, 6.0)
+        self._adhoc_peer_last_seen: Dict[str, float] = {}
+        self._adhoc_direct_cursor = 0
+        self._adhoc_push_cursor = 0
+        self._adhoc_last_push_mono = 0.0
+        self._adhoc_push_pending = False
+        self._adhoc_push_coalesce_s = 0.15
+        self._adhoc_heard_peers: Dict[str, float] = {}
+        self._sync_state_mu = threading.Lock()
+        self._peer_state_digest: Dict[str, str] = {}
+        self._peer_store_empty: Dict[str, bool] = {}
+        self._synced_peer_state: Dict[str, Tuple[str, str]] = {}
 
         # ---- static / mesh peer maps --------------------------------------
         self.static_peers:  Dict[str, Tuple[str, str | None]] = {}
@@ -380,6 +397,68 @@ class DTNRouter:
             selected.append(bundle)
             used += estimated
         return selected
+
+    def _local_state_digest(self) -> Optional[str]:
+        """Return a monotonic store add-version digest, or None to disable digest skipping."""
+        return f"{self._router_epoch}:{self.store.add_version}"
+
+    def _record_peer_digest(
+        self,
+        peer_node: str,
+        digest: Optional[str],
+        empty: Optional[bool] = None,
+    ) -> bool:
+        """Record peer digest/empty state; return True if an existing digest changed."""
+        with self._sync_state_mu:
+            if empty is not None:
+                self._peer_store_empty[peer_node] = bool(empty)
+            if digest is None:
+                return False
+            digest_str = str(digest)
+            prev = self._peer_state_digest.get(peer_node)
+            self._peer_state_digest[peer_node] = digest_str
+            return prev is not None and prev != digest_str
+
+    def _is_peer_in_sync(self, peer_node: str) -> bool:
+        """Return True if neither endpoint has new bundles since the last converged exchange."""
+        my_digest = self._local_state_digest()
+        if my_digest is None:
+            return False
+        with self._sync_state_mu:
+            peer_digest = self._peer_state_digest.get(peer_node)
+            peer_empty = self._peer_store_empty.get(peer_node)
+            synced = self._synced_peer_state.get(peer_node)
+        if peer_empty is True and self.store.is_empty():
+            return True
+        if synced is None:
+            return False
+        synced_my, synced_peer = synced
+        if synced_my != my_digest:
+            return False
+        if peer_digest is not None and peer_digest != synced_peer:
+            return False
+        return True
+
+    def _mark_peer_synced(
+        self,
+        peer_node: str,
+        my_digest: Optional[str],
+        peer_digest: Optional[str],
+        peer_empty: Optional[bool] = None,
+    ) -> None:
+        """Record converged (local_digest, peer_digest) state after an exchange."""
+        with self._sync_state_mu:
+            if peer_empty is not None:
+                self._peer_store_empty[peer_node] = bool(peer_empty)
+            if my_digest is not None and peer_digest is not None:
+                digest_str = str(peer_digest)
+                self._peer_state_digest[peer_node] = digest_str
+                self._synced_peer_state[peer_node] = (my_digest, digest_str)
+
+    def _clear_peer_synced(self, peer_node: str) -> None:
+        """Invalidate converged state when a transfer may leave remaining work."""
+        with self._sync_state_mu:
+            self._synced_peer_state.pop(peer_node, None)
 
     def _summary_message(
         self,
@@ -995,6 +1074,13 @@ class DTNRouter:
                     received_count=received_count,
                     sent_count=sent_count,
                 )
+                if sent_count == 0 and received_count < self.max_bundles_per_exchange:
+                    with self._sync_state_mu:
+                        peer_digest = self._peer_state_digest.get(peer_node)
+                    if peer_digest is not None:
+                        self._mark_peer_synced(peer_node, self._local_state_digest(), peer_digest)
+                else:
+                    self._clear_peer_synced(peer_node)
                 self.record_event({
                     "event": "incoming_exchange",
                     "peer": peer_node,
@@ -1060,12 +1146,28 @@ class DTNRouter:
             existing = self._peer_sessions.get(key)
             if existing is not None:
                 return existing
-            conn = socket.create_connection((peer_ip, peer_port), timeout=self.connect_timeout)
+        # Connecting may take seconds. Holding the global session lock here
+        # serializes unrelated peers and occupies all outbound exchange slots.
+        conn = socket.create_connection((peer_ip, peer_port), timeout=self.connect_timeout)
+        reader = writer = None
+        try:
             self._enable_tcp_nodelay(conn)
             conn.settimeout(self.socket_timeout)
-            session = (conn, conn.makefile("r"), conn.makefile("w"))
-            self._peer_sessions[key] = session
-            return session
+            reader, writer = conn.makefile("r"), conn.makefile("w")
+            session = (conn, reader, writer)
+            with self._session_mu:
+                existing = self._peer_sessions.get(key)
+                if existing is None:
+                    self._peer_sessions[key] = session
+                    return session
+        except BaseException:
+            for resource in (writer, reader, conn):
+                if resource is not None:
+                    resource.close()
+            raise
+        for resource in (writer, reader, conn):
+            resource.close()
+        return existing
 
     def _drop_peer_session(self, peer_node: str, peer_ip: str, peer_port: int) -> None:
         key = (peer_node, peer_ip, peer_port)
@@ -1104,6 +1206,7 @@ class DTNRouter:
         success       = False
         sent_count    = 0
         received_count = 0
+        phase = "connect"
 
         try:
             slot_acquired = self._exchange_slots.acquire(blocking=False)
@@ -1127,6 +1230,7 @@ class DTNRouter:
             local_bundles, local_ids = self.store.snapshot()
 
             # 2. Send opening summary immediately (don't wait for server reply).
+            phase = "sv_send"
             t_p0 = time.perf_counter()
             sent_bytes += self._send(
                 writer,
@@ -1136,6 +1240,7 @@ class DTNRouter:
             t_p1 = time.perf_counter()
 
             # 3. Receive server opening summary.
+            phase = "sv_recv"
             response, n = self._recv(reader)
             t_p2 = time.perf_counter()
             received_bytes += n
@@ -1146,6 +1251,7 @@ class DTNRouter:
             self.observe_peer_summary(peer_node, response)
 
             # 4. Receive server bundle batch.
+            phase = "batch_recv"
             batch_data, n = self._recv(reader)
             t_p3 = time.perf_counter()
             received_bytes += n
@@ -1163,10 +1269,12 @@ class DTNRouter:
             if self.trace is not None:
                 outgoing_batch["observation_ack_exchange_id"] = batch_data.get("observation_exchange_id")
             t_p4_start = time.perf_counter()
+            phase = "batch_send"
             sent_bytes += self._send(writer, outgoing_batch)
             writer.flush()
             t_p4 = time.perf_counter()
 
+            phase = "ack_recv"
             ack, n = self._recv(reader)
             t_p5 = time.perf_counter()
             received_bytes += n
@@ -1177,6 +1285,13 @@ class DTNRouter:
                 self.trace.acknowledge(peer_node, ack.get("observation_exchange_id"), ack.get("ids", []))
 
             sent_count = len(bundles_for_peer)
+            if sent_count == 0 and received_count < self.max_bundles_per_exchange:
+                with self._sync_state_mu:
+                    peer_digest = self._peer_state_digest.get(peer_node)
+                if peer_digest is not None:
+                    self._mark_peer_synced(peer_node, self._local_state_digest(), peer_digest)
+            else:
+                self._clear_peer_synced(peer_node)
 
             if self.discovery_mode == "mesh":
                 self._note_mesh_exchange_work(peer_node, peer_ip, peer_port, sent_count, received_count)
@@ -1228,6 +1343,7 @@ class DTNRouter:
                     "peer_ip": peer_ip,
                     "peer_port": peer_port,
                     "error": repr(exc),
+                    "phase": phase,
                 })
                 self.log(f"exchange_failed peer={peer_node} ip={peer_ip} error={exc!r}")
         except Exception as exc:
@@ -1238,6 +1354,7 @@ class DTNRouter:
                     "peer_ip":   peer_ip,
                     "peer_port": peer_port,
                     "error":     repr(exc),
+                    "phase":     phase,
                 })
                 self._maybe_log_contact_miss(peer_node, peer_ip, peer_port, exc)
             else:
@@ -1247,6 +1364,7 @@ class DTNRouter:
                     "peer_ip":   peer_ip,
                     "peer_port": peer_port,
                     "error":     repr(exc),
+                    "phase":     phase,
                 })
                 self.log(f"exchange_failed peer={peer_node} ip={peer_ip} error={exc!r}")
 
@@ -1286,22 +1404,101 @@ class DTNRouter:
         peer_ip: str,
         peer_port: int,
         force: bool = False,
-    ) -> None:
-        threading.Thread(
-            target=self.exchange_with_peer,
-            args=(peer_node, peer_ip, peer_port),
-            kwargs={"force": force},
-            daemon=True,
-        ).start()
+    ) -> bool:
+        key = (peer_node, peer_ip, peer_port)
+        with self._scheduled_mu:
+            if key in self._scheduled_peers:
+                return False
+            if not self._schedule_slots.acquire(blocking=False):
+                full = True
+            else:
+                full = False
+                self._scheduled_peers.add(key)
+        if full:
+            self.record_event({"event": "exchange_deferred", "peer": peer_node,
+                               "peer_ip": peer_ip, "peer_port": peer_port,
+                               "reason": "max_scheduled_workers_reached"})
+            return False
+
+        def run() -> None:
+            try:
+                self.exchange_with_peer(peer_node, peer_ip, peer_port, force=force)
+            finally:
+                with self._scheduled_mu:
+                    self._scheduled_peers.discard(key)
+                    self._schedule_slots.release()
+
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except BaseException:
+            with self._scheduled_mu:
+                self._scheduled_peers.discard(key)
+                self._schedule_slots.release()
+            raise
+        return True
 
     # ------------------------------------------------------------------
     # New-bundle push
     # ------------------------------------------------------------------
 
     def _push_new_bundle_to_peers(self, peers: Dict[str, str]) -> None:
-        """Trigger exchange attempts for known peers without bypassing backoff."""
-        for peer_node, peer_ip in list(peers.items()):
-            self._start_exchange_thread(peer_node, peer_ip, self.exchange_port, force=False)
+        """Offer current peers fairly without creating an unbounded thread burst."""
+        if not peers:
+            self._adhoc_push_pending = False
+            return
+        unsynced = {node: ip for node, ip in peers.items() if not self._is_peer_in_sync(node)}
+        if not unsynced:
+            self._adhoc_push_pending = False
+            return
+        now = time.monotonic()
+        if now - self._adhoc_last_push_mono < self._adhoc_push_coalesce_s:
+            self._adhoc_push_pending = True
+            return
+        with self._scheduled_mu:
+            slot_available = self._schedule_slots.acquire(blocking=False)
+            if slot_available:
+                self._schedule_slots.release()
+        if not slot_available:
+            self._adhoc_push_pending = True
+            return
+        self._adhoc_last_push_mono = now
+        self._adhoc_push_pending = False
+        direct = {bundle.dst for bundle in self.store.all()}
+        preferred = sorted(node for node in unsynced if node in direct)
+        ordinary = sorted(node for node in unsynced if node not in direct and self.node < node)
+        if preferred:
+            offset = self._adhoc_direct_cursor % len(preferred)
+            preferred = preferred[offset:] + preferred[:offset]
+            self._adhoc_direct_cursor += 1
+        if ordinary:
+            offset = self._adhoc_push_cursor % len(ordinary)
+            ordinary = ordinary[offset:] + ordinary[:offset]
+            self._adhoc_push_cursor += 1
+        # Reserve one candidate for relay work when both classes are present.
+        # Otherwise a crowded set of direct destinations could starve peers
+        # that provide the only multihop path to other destinations.
+        direct_quota = max(1, self.max_parallel_exchanges - 1) if ordinary else len(preferred)
+        order = preferred[:direct_quota] + ordinary[:1] + preferred[direct_quota:] + ordinary[1:]
+        for peer_node in order:
+            with self._scheduled_mu:
+                slot_available = self._schedule_slots.acquire(blocking=False)
+                if slot_available:
+                    self._schedule_slots.release()
+            if not slot_available:
+                self._adhoc_push_pending = True
+                break
+            self._start_exchange_thread(peer_node, peers[peer_node], self.exchange_port, force=False)
+
+    def _fresh_adhoc_peers(self, now: float | None = None) -> Dict[str, str]:
+        """Only a recent unicast discovery reply proves an ad-hoc contact."""
+        now = time.time() if now is None else now
+        for peer_node, last_seen in list(self._adhoc_peer_last_seen.items()):
+            if now - last_seen > self.adhoc_peer_ttl:
+                self._adhoc_peer_last_seen.pop(peer_node, None)
+                self.peers.pop(peer_node, None)
+                self.record_event({"event": "adhoc_peer_expired", "peer": peer_node,
+                                   "age_s": round(now - last_seen, 3)})
+        return dict(self.peers)
 
     # ------------------------------------------------------------------
     # UDP discovery — shared helpers
@@ -1322,7 +1519,8 @@ class DTNRouter:
                 broadcasts.add(str(iface.network.broadcast_address))
         except Exception as exc:
             self.log(f"could not detect broadcast addresses: {exc!r}")
-        broadcasts.add("255.255.255.255")
+        if not broadcasts:
+            broadcasts.add("255.255.255.255")
         return sorted(broadcasts)
 
     def _cap_nonce_dict(self) -> None:
@@ -1373,6 +1571,32 @@ class DTNRouter:
         except Exception as exc:
             self.record_event({"event": "peer_reply_failed", "dst_ip": dst_ip, "nonce": nonce, "error": repr(exc)})
 
+    def _send_adhoc_beacon(self, send_sock: socket.socket, targets: List[str]) -> None:
+        now = time.time()
+        for peer_node, seen in list(self._adhoc_heard_peers.items()):
+            if now - seen > self.adhoc_peer_ttl:
+                self._adhoc_heard_peers.pop(peer_node, None)
+        heard = sorted(self._adhoc_heard_peers)
+        message = {
+            "type":          "beacon",
+            "node":          self.node,
+            "exchange_port": self.exchange_port,
+            "store_digest":  self._local_state_digest(),
+            "store_empty":   self.store.is_empty(),
+            "heard":         heard,
+            "time":          now,
+        }
+        encoded = json.dumps(message).encode("utf-8")
+        sent = failed = 0
+        for target in targets:
+            try:
+                send_sock.sendto(encoded, (target, self.discovery_port))
+                sent += 1
+            except Exception as exc:
+                failed += 1
+                self.record_event({"event": "beacon_failed", "target": target, "error": repr(exc)})
+        self.record_event({"event": "beacon_sent", "targets": targets, "sent": sent, "failed": failed, "heard_count": len(heard)})
+
     def _handle_discovery_message(
         self,
         message: dict,
@@ -1416,11 +1640,25 @@ class DTNRouter:
 
             # adhoc: a unicast reply proves bidirectional reachability.
             self.peers[peer_node] = peer_ip
+            self._adhoc_peer_last_seen[peer_node] = time.time()
+            digest_changed = self._record_peer_digest(
+                peer_node,
+                message.get("store_digest"),
+                message.get("store_empty"),
+            )
+            if digest_changed:
+                self._reset_peer_backoff(peer_node, peer_ip, peer_port)
 
             # Only the lexicographically smaller node initiates to avoid
             # simultaneous duplicate connections.
             # Respect peer backoff and active exchanges (force=False).
             if self.node < peer_node:
+                if self._is_peer_in_sync(peer_node):
+                    self.record_event({
+                        "event": "peer_reply_exchange_skipped_in_sync",
+                        "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port,
+                    })
+                    return
                 self.record_event({
                     "event": "peer_reply_exchange_initiated",
                     "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port,
@@ -1431,6 +1669,50 @@ class DTNRouter:
                     "event": "peer_reply_exchange_skipped_symmetry",
                     "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port,
                 })
+            return
+
+        if msg_type == "beacon":
+            now = time.time()
+            self._adhoc_heard_peers[peer_node] = now
+            digest_changed = self._record_peer_digest(
+                peer_node,
+                message.get("store_digest"),
+                message.get("store_empty"),
+            )
+            if digest_changed:
+                self._reset_peer_backoff(peer_node, peer_ip, peer_port)
+            heard = message.get("heard") or []
+            bidirectional = self.node in heard
+            self.record_event({
+                "event": "beacon_received",
+                "peer": peer_node, "peer_ip": peer_ip,
+                "peer_port": peer_port, "bidirectional": bidirectional,
+            })
+            if not bidirectional:
+                return
+            if self.discovery_mode == "mesh":
+                self._remember_mesh_reachable_peer(peer_node, peer_ip, peer_port, source="beacon")
+                return
+
+            self.peers[peer_node] = peer_ip
+            self._adhoc_peer_last_seen[peer_node] = now
+            if not (self.node < peer_node):
+                self.record_event({
+                    "event": "beacon_exchange_skipped_symmetry",
+                    "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port,
+                })
+                return
+            if self._is_peer_in_sync(peer_node):
+                self.record_event({
+                    "event": "beacon_exchange_skipped_in_sync",
+                    "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port,
+                })
+                return
+            self.record_event({
+                "event": "beacon_exchange_initiated",
+                "peer": peer_node, "peer_ip": peer_ip, "peer_port": peer_port,
+            })
+            self._start_exchange_thread(peer_node, peer_ip, peer_port, force=False)
 
     # ------------------------------------------------------------------
     # adhoc discovery loop
@@ -1463,32 +1745,36 @@ class DTNRouter:
 
         while self.running:
             now = time.time()
+            if self._adhoc_push_pending and time.monotonic() - self._adhoc_last_push_mono >= self._adhoc_push_coalesce_s:
+                self._push_new_bundle_to_peers(self._fresh_adhoc_peers(now))
 
             if now >= next_discovery:
                 self._prune_seen_discovery_nonces()
+                self._fresh_adhoc_peers(now)
                 all_static = [
                     ip for node, (ip, _mac) in self.static_peers.items()
                     if node != self.node
                 ]
-                # Broadcast reaches all immediate physical 1-hop neighbours.
-                # In addition, probe a small rotating slice of static peers (2 per round)
-                # to maintain discovery without flooding the wireless channel with unicasts.
+                # Passive periodic broadcast beacon replaces broadcast+unicast-reply
+                # implosion. Only fall back to unicast static probing if no subnet
+                # broadcast address exists.
                 probe_targets = list(broadcasts)
-                if all_static:
+                if not broadcasts and all_static:
                     window = min(2, len(all_static))
                     for i in range(window):
                         probe_targets.append(all_static[(self._adhoc_probe_cursor + i) % len(all_static)])
                     self._adhoc_probe_cursor = (self._adhoc_probe_cursor + window) % len(all_static)
-                self._send_discovery_request(send_sock, list(dict.fromkeys(probe_targets)))
+                self._send_adhoc_beacon(send_sock, list(dict.fromkeys(probe_targets)))
                 next_discovery = now + self.discovery_interval + random.uniform(0.0, self.discovery_interval * 0.25)
 
             # Check for new bundles BEFORE blocking on recvfrom so the push
             # fires regardless of whether a UDP packet arrived this iteration.
             if self.store.new_bundle_event.is_set():
                 self.store.new_bundle_event.clear()
-                self._push_new_bundle_to_peers(self.peers)
+                self._push_new_bundle_to_peers(self._fresh_adhoc_peers(now))
 
             try:
+                recv_sock.settimeout(self._adhoc_push_coalesce_s if self._adhoc_push_pending else 0.25)
                 data, addr = recv_sock.recvfrom(4096)
                 self._handle_discovery_message(json.loads(data.decode("utf-8")), addr, send_sock)
             except socket.timeout:
