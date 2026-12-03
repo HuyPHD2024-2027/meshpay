@@ -431,6 +431,10 @@ class MeshPayRuntime:
         info(f"*** Starting MeshPay DTN routing: {self.routing}\n")
         info(f"*** DTN neighbour discovery mode: {self.medium}\n")
 
+        if self.routing.startswith("dtn7-"):
+            self.start_dtn7_routers()
+            return
+
         peer_table = self.peer_table()
 
         for node in self.nodes:
@@ -482,6 +486,36 @@ class MeshPayRuntime:
 
             proc = node.popen(cmd, shell=True)
             self.processes.append((node, proc))
+
+    def start_dtn7_routers(self) -> None:
+        """Start the independent BPv7 backend in each node's namespace."""
+        if self.medium != "adhoc" or self.max_store_bundles or self.max_store_bytes:
+            raise ValueError("DTN7 baseline requires ad-hoc and unbounded storage")
+        if self.max_bundles_per_exchange != 64 or self.max_bytes_per_exchange != 1048576:
+            raise ValueError("custom Python exchange budgets are unsupported by DTN7")
+        for node in self.nodes:
+            store = self.store_for(node.name)
+            log = self.dtn_log_for(node.name)
+            store.mkdir(parents=True, exist_ok=False)
+            args = ["python3", "-m", "dtn.dtn7_bridge", "--node", node.name,
+                    "--routing", self.routing, "--store", str(store),
+                    "--control-socket", str(self.control_socket_for(node.name)),
+                    "--delivery-socket", str(self.delivery_socket),
+                    "--discovery-interval", str(self.discovery_interval)]
+            cmd = ("exec env " + self.shell_env_prefix(self.dtn_env()) + " "
+                   + " ".join(shlex.quote(a) for a in args)
+                   + " > " + shlex.quote(str(log)) + " 2>&1")
+            self.processes.append((node, node.popen(cmd, shell=True)))
+        deadline = time.monotonic() + 40
+        while True:
+            dead = [node.name for node, proc in self.processes if proc.poll() is not None]
+            if dead:
+                raise RuntimeError(f"DTN7 bridge failed: {dead}; inspect per-node logs")
+            if all(self.control_socket_for(node.name).exists() for node in self.nodes):
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError("DTN7 bridge readiness timeout")
+            time.sleep(0.1)
 
     def set_relay_policy(self, node_name: str, config: dict, active: bool) -> None:
         response = self._send_control_message(node_name, {
