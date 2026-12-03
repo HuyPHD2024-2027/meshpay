@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 from typing import Any
 from mininet.log import info
@@ -251,7 +253,7 @@ def create_meshpay_nodes(
 
     return clients, authorities
 
-def _effective_link_txpower(node, wifi_mode: str) -> int | None:
+def _effective_link_txpower(node, wifi_mode: str, radio_model_version: int = 1) -> int | None:
     """Return effective txpower for non-legacy Wi-Fi modes, compensating 5 GHz free-space loss."""
     if wifi_mode == "g":
         return None
@@ -261,10 +263,11 @@ def _effective_link_txpower(node, wifi_mode: str) -> int | None:
         return None
     txp = int(raw)
     # GetPowerGivenRange solves for 0 dB SNR and clamps both 2.4 GHz g (-9.1 dBm)
-    # and 5.18 GHz ax5 (-2.6 dBm) to 1 dBm; +6 dB offsets 20*log10(5.18/2.432) = 6.56 dB
-    # so 5 GHz ad-hoc keeps the same 24-30 m link margin as 2.4 GHz g.
+    # and 5.18 GHz ax5 (-2.6 dBm) to 1 dBm; +6 dB (7 dBm) preserves 24-30 m link margin
+    # under v1 rate fallback (BPSK 1/2), while v2 pinned HE MCS 7 needs >= 22.5 dB SINR
+    # at 30 m (20 dBm -> 22.58 dB SNR at 30.0 m).
     if wifi_mode == "ax5" and txp == 1:
-        return 7
+        return 20 if radio_model_version == 2 else 7
     return txp
 
 
@@ -275,11 +278,12 @@ def add_wireless_links(
     wifi_mode: str = "g",
     channel: int = 5,
     bw_mhz: int = 20,
+    radio_model_version: int = 1,
 ) -> None:
     ht_cap = "HT40+" if (wifi_mode == "g" or bw_mhz >= 40) else "HT20"
     for node in nodes:
         intf = f"{node.name}-wlan0"
-        eff_txp = _effective_link_txpower(node, wifi_mode)
+        eff_txp = _effective_link_txpower(node, wifi_mode, radio_model_version=radio_model_version)
 
         if medium == "adhoc":
             adhoc_kwargs: dict[str, Any] = {
@@ -344,8 +348,29 @@ def create_wireless_network(config: MeshPayBenchmarkConfig, byzantine_metadata: 
     bw_mhz = getattr(config, "bw_mhz", 20)
     log_dir = getattr(config, "log_dir", None)
     stats_file = (Path(log_dir) / "wmediumd_stats.json") if log_dir else None
+    # Resolve from serialized configuration, never silently inherit a v2 model.
+    radio_version = getattr(config, "radio_model_version", 1)
+    os.environ["WMEDIUMD_CONTENTION_VERSION"] = str(radio_version)
+    if radio_version == 2:
+        os.environ.pop("WMEDIUMD_CALIBRATION_HIDDEN_RECEIVER", None)
+        version = subprocess.check_output(["wmediumd", "-V"], text=True)
+        if "+contention-v2" not in version:
+            raise RuntimeError("install contention-v2 wmediumd before running this configuration")
+        if not log_dir:
+            raise ValueError("radio v2 requires a run log directory")
+        os.environ["WMEDIUMD_CONTENTION_SEED"] = str(config.seed or 1)
+        os.environ["WMEDIUMD_AGGREGATE_LIMIT"] = str(config.radio_aggregate_limit)
+        os.environ["WMEDIUMD_RADIO_TRACE"] = str(Path(log_dir) / "radio_v2.jsonl.gz")
+        os.environ["MESHPAY_RADIO_SIDECAR_DIR"] = str(Path(log_dir) / "radio_sidecars")
+        from experiments.common.provenance import capture
+        capture(log_dir, config.to_dict())
+    else:
+        for name in ("WMEDIUMD_RADIO_TRACE", "MESHPAY_RADIO_SIDECAR_DIR"):
+            os.environ.pop(name, None)
+    trace_file_env = os.environ.get("WMEDIUMD_TRACE_FILE")
+    trace_file = Path(trace_file_env) if trace_file_env else None
 
-    with wmediumd_wifi6_env(wifi_mode, bw_mhz=bw_mhz, stats_file=stats_file):
+    with wmediumd_wifi6_env(wifi_mode, bw_mhz=bw_mhz, trace_file=trace_file, stats_file=stats_file):
         info("*** Configuring nodes\n")
         net.configureNodes()
 
@@ -363,6 +388,7 @@ def create_wireless_network(config: MeshPayBenchmarkConfig, byzantine_metadata: 
                 wifi_mode=wifi_mode,
                 channel=channel,
                 bw_mhz=bw_mhz,
+                radio_model_version=radio_version,
             )
 
         if config.plot:

@@ -180,6 +180,7 @@ class WStarter(object):
 
     wmd_logfile = None
     wmd_config_name = None
+    active_process = None
 
     def __init__(self, **kwargs):
         self.default_auto_errprob = 1.0
@@ -388,6 +389,7 @@ class WStarter(object):
                                             stdout=WStarter.wmd_logfile,
                                             stderr=subprocess.STDOUT,
                                             preexec_fn=os.setpgrp)
+        WStarter.active_process = self.wmd_process
         self.is_connected = True
 
 

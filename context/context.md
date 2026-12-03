@@ -16,11 +16,11 @@ MeshPay is a research prototype. Its deterministic development signatures, run-s
 
 The following documents are research inputs, not interchangeable evidence:
 
-- `docs/4-2 - Sujet de recherche (version complète en anglais).pdf`: original thesis motivation, opportunistic networking, blockchain integration, and federated reinforcement-learning direction.
-- `docs/1571218545 paper.pdf`: current MeshPay protocol/evaluation paper draft, including weighted voting and preliminary Byzantine-authority discussion.
-- `docs/Blockchain Attack.pdf`: communication-attack methodology covering load, failure, loss, stopping, and isolation attacks against blockchain systems.
-- `docs/FastPay.pdf`: FastPay protocol and Byzantine-fault model underpinning MeshPay's authority-based payment design.
-- `docs/Huy_DO_ACM_PHD_Symposium_Proposal.pdf`: MeshPay architecture, offline-payment motivation, and planned real-device validation.
+- `docs/references/research-proposal.pdf`: original thesis motivation, opportunistic networking, blockchain integration, and federated reinforcement-learning direction.
+- `docs/references/historical-meshpay-draft.pdf`: historical MeshPay protocol/evaluation draft, including weighted voting and preliminary Byzantine-authority discussion.
+- `docs/references/blockchain-attacks.pdf`: communication-attack methodology covering load, failure, loss, stopping, and isolation attacks against blockchain systems.
+- `docs/references/fastpay.pdf`: FastPay protocol and Byzantine-fault model underpinning MeshPay's authority-based payment design.
+- `docs/references/phd-symposium-proposal.pdf`: MeshPay architecture, offline-payment motivation, and planned real-device validation.
 - Repository source, tests, and raw benchmark artifacts are authoritative for what is currently implemented and measured.
 
 Claims in slides or papers must be traced to `benchmark_config.json`, `benchmark.json`, `payment.log`, `network_raw.jsonl`, `attack_metadata.json`, and the exact run directory. Figures without valid raw artifacts are drafts, not measured evidence.

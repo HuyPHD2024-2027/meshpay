@@ -1,11 +1,12 @@
-# `analysis/` — Analytical Models
+# Analysis
 
-Mathematical models used to validate and calibrate MeshPay Mininet-WiFi emulation behavior.
+- `radio/`: shared PHY parameters, audited arithmetic, historical references,
+  exact attribution, mean-backoff/unsaturated predictions and comparisons.
+- `payments/`: wire sizes, deadline/acceptance metrics, liveness and campaign evidence.
+- `network/`: historical Campaign T interface and exchange analysis.
+- `reporting/`: publication figures, tables, asset validation and LaTeX export.
 
-## Key Modules
-
-* **[`wifi6_airtime.py`](wifi6_airtime.py)**: Exact IEEE 802.11ax HE-SU MAC/PHY airtime and Bianchi DCF contention formulation:
-  * `WiFi6Params`, `HE_DATA_SUBCARRIERS`, `HE_MCS_TABLE`, `he_su_ndbps`, `he_su_phy_rate_mbps`
-  * `psdu_breakdown`, `data_frame_airtime_us`, `txop_time_us`, `bianchi_collision_prob`, `exchange_time_us`
-  * `predict_summary_vector_bytes` and `build_reference_messages` (`TransferOrder`, `SignedTransferOrder`, `ConfirmationOrder`) for exact compact-JSON byte calibration against [`../scripts/calibrate_wifi6_exchange.py`](../scripts/calibrate_wifi6_exchange.py).
-
+Use `scripts/meshpay.py analyze` and `publish`. RF airtime, medium service and
+application duration are distinct; confirmation, acceptance and censoring are
+reported separately. No independent prediction is certified by exact timing
+reconstruction alone. See [the radio guide](../docs/radio/model.md).

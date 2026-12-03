@@ -113,6 +113,10 @@ def parse_args() -> argparse.Namespace:
         help="Channel width in MHz for Wi-Fi 6 calibration (default: 20).",
     )
 
+    parser.add_argument("--radio-model-version", type=int, choices=[1, 2], default=1,
+                        help="Opt-in custom HE-SU discrete contention scheduler (v2).")
+    parser.add_argument("--radio-aggregate-limit", type=int, default=16)
+
     parser.add_argument(
         "--clients",
         type=int,
@@ -481,6 +485,8 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
             else default_channel_for_wifi_mode(args.wifi_mode)
         ),
         bw_mhz=args.bw_mhz,
+        radio_model_version=args.radio_model_version,
+        radio_aggregate_limit=args.radio_aggregate_limit,
     )
 
     config.validate()
@@ -681,6 +687,18 @@ def write_metadata(
 
 
     
+
+
+def _finish_radio_generation_window(config, traffic_deadline: float) -> None:
+    """Keep the declared v2 generation window after its final scheduled payment.
+
+    At 2/s the last of 1080 slots is at 539.5 s. Settlement begins at 540 s,
+    rather than immediately after that submission. No further work is injected.
+    """
+    if getattr(config, "radio_model_version", 1) == 2:
+        remaining = traffic_deadline - time.time()
+        if remaining > 0:
+            time.sleep(remaining)
 
 
 def run_payment_traffic(
@@ -887,6 +905,7 @@ def run_payment_traffic(
             }
         )
 
+        _finish_radio_generation_window(config, traffic_deadline)
         ended_at = time.time()
 
         traffic_completed = True

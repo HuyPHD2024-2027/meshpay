@@ -5,11 +5,15 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_ROOT}"
 
 HOSTAPD_DIR="${HOSTAPD_DIR:-/home/huydq/PHD2024-2027/mininet-wifi/hostap/hostapd}"
 WMEDIUMD_DIR="${WMEDIUMD_DIR:-/home/huydq/PHD2024-2027/wmediumd}"
-PATCH_FILE="${REPO_ROOT}/scripts/patches/wmediumd_wifi6_ax5.patch"
-V1_PATCH_FILE="${REPO_ROOT}/scripts/patches/wmediumd_wifi6_ax5_v1.patch"
+PATCH_FILE="${REPO_ROOT}/native/wmediumd/patches/wmediumd_wifi6_ax5.patch"
+COLLISION_PATCH_FILE="${REPO_ROOT}/native/wmediumd/patches/wmediumd_collision_counters.patch"
+RADIO_PATCH_FILE="${REPO_ROOT}/native/wmediumd/patches/wmediumd_contention_v2.patch"
+RADIO_SOURCE_DIR="${REPO_ROOT}/native/wmediumd"
+V1_PATCH_FILE="${REPO_ROOT}/native/wmediumd/patches/wmediumd_wifi6_ax5_v1.patch"
 
 HOSTAPD_BIN="/usr/local/bin/hostapd"
 WMEDIUMD_BIN="/usr/bin/wmediumd"
@@ -37,7 +41,7 @@ if [[ "${1:-}" == "--restore-orig" ]]; then
     exit 0
 fi
 
-for required_path in "${HOSTAPD_DIR}/.config" "${WMEDIUMD_DIR}/wmediumd/wmediumd.c" "${PATCH_FILE}"; do
+for required_path in "${HOSTAPD_DIR}/.config" "${WMEDIUMD_DIR}/wmediumd/wmediumd.c" "${PATCH_FILE}" "${COLLISION_PATCH_FILE}" "${RADIO_PATCH_FILE}" "${RADIO_SOURCE_DIR}/contention_v2.h" "${RADIO_SOURCE_DIR}/wmediumd_radio_v2.inc"; do
     if [[ ! -e "${required_path}" ]]; then
         echo "Error: missing required path: ${required_path}" >&2
         exit 1
@@ -97,36 +101,69 @@ fi
 # 3. Patch, rebuild & install wmediumd (+wifi6-ax5+trace opt-in)
 echo "=== Configuring and building wmediumd (+wifi6-ax5+trace opt-in) ==="
 PATCHED_NOW=0
-if ! patch -d "${WMEDIUMD_DIR}" -R -p1 --dry-run < "${PATCH_FILE}" >/dev/null 2>&1; then
-    echo "Applying latest wmediumd Wi-Fi 6 + trace patch..."
-    if [[ -d "${WMEDIUMD_DIR}/.git" ]]; then
-        git -c safe.directory="${WMEDIUMD_DIR}" -C "${WMEDIUMD_DIR}" checkout -- wmediumd/per.c wmediumd/wmediumd.c wmediumd/wmediumd.h
-    elif [[ -f "${V1_PATCH_FILE}" ]] && patch -d "${WMEDIUMD_DIR}" -R -p1 --dry-run < "${V1_PATCH_FILE}" >/dev/null 2>&1; then
-        patch -d "${WMEDIUMD_DIR}" -R -p1 < "${V1_PATCH_FILE}"
-    fi
-    patch -d "${WMEDIUMD_DIR}" -p1 --forward < "${PATCH_FILE}"
-    PATCHED_NOW=1
+if grep -q "contention-v2" "${WMEDIUMD_DIR}/wmediumd/wmediumd.c"; then
+    echo "wmediumd source already has contention v2 support."
+elif patch -d "${WMEDIUMD_DIR}" -R -p1 --dry-run < "${COLLISION_PATCH_FILE}" >/dev/null 2>&1; then
+    echo "wmediumd source already has collision counters; skipping patches."
 else
-    echo "wmediumd source already matches latest scripts/patches/wmediumd_wifi6_ax5.patch; skipping patch."
+    if ! patch -d "${WMEDIUMD_DIR}" -R -p1 --dry-run < "${PATCH_FILE}" >/dev/null 2>&1; then
+        echo "Applying wmediumd Wi-Fi 6 + trace patch..."
+        if patch -d "${WMEDIUMD_DIR}" -p1 --dry-run < "${PATCH_FILE}" >/dev/null 2>&1; then
+            : # Clean base: apply the targeted patch below.
+        elif [[ -f "${V1_PATCH_FILE}" ]] && patch -d "${WMEDIUMD_DIR}" -R -p1 --dry-run < "${V1_PATCH_FILE}" >/dev/null 2>&1; then
+            patch -d "${WMEDIUMD_DIR}" -R -p1 < "${V1_PATCH_FILE}"
+        else
+            echo "Error: unrecognized wmediumd source; refusing to discard local changes." >&2
+            exit 1
+        fi
+        patch -d "${WMEDIUMD_DIR}" -p1 --forward < "${PATCH_FILE}"
+    fi
+    echo "Applying wmediumd collision counter patch..."
+    patch -d "${WMEDIUMD_DIR}" -p1 --forward < "${COLLISION_PATCH_FILE}"
+    PATCHED_NOW=1
 fi
 
+# Runtime remains v1 unless WMEDIUMD_CONTENTION_VERSION=2 is explicit.
+if ! grep -q 'contention-v2' "${WMEDIUMD_DIR}/wmediumd/wmediumd.c"; then
+    patch -d "${WMEDIUMD_DIR}" -p1 --forward < "${RADIO_PATCH_FILE}"
+    PATCHED_NOW=1
+fi
+for radio_source in contention_v2.h wmediumd_radio_v2.inc; do
+    if ! cmp -s "${RADIO_SOURCE_DIR}/${radio_source}" "${WMEDIUMD_DIR}/wmediumd/${radio_source}"; then
+        install -m 0644 "${RADIO_SOURCE_DIR}/${radio_source}" "${WMEDIUMD_DIR}/wmediumd/${radio_source}"
+        PATCHED_NOW=1
+    fi
+done
+
+if ! grep -q 'get_error_prob_he_mcs' "${WMEDIUMD_DIR}/wmediumd/per.c"; then
+    patch -d "${WMEDIUMD_DIR}" -p1 --forward < "${REPO_ROOT}/native/wmediumd/patches/wmediumd_he_per.patch"
+    PATCHED_NOW=1
+fi
+# Fingerprint all native inputs, including local source edits and patches.
+NATIVE_FINGERPRINT="$(python3 -m experiments.common.provenance --source "${WMEDIUMD_DIR}" --fingerprint)"
+STAMP="${WMEDIUMD_BIN}.meshpay-source-sha256"
+if [[ ! -f "${STAMP}" ]] || [[ "$(cat "${STAMP}")" != "${NATIVE_FINGERPRINT}" ]]; then
+    PATCHED_NOW=1
+fi
 CURRENT_WMD_VER=""
 if [[ -x "${WMEDIUMD_BIN}" ]]; then
     CURRENT_WMD_VER="$("${WMEDIUMD_BIN}" -V 2>&1 || true)"
 fi
 
-if [[ "${PATCHED_NOW}" -eq 1 ]] || ! echo "${CURRENT_WMD_VER}" | grep -q "+wifi6-ax5+trace"; then
+if [[ "${PATCHED_NOW}" -eq 1 ]] || ! echo "${CURRENT_WMD_VER}" | grep -q "+wifi6-ax5+trace+collision-counters+contention-v2"; then
     make -C "${WMEDIUMD_DIR}/wmediumd" clean
     make -C "${WMEDIUMD_DIR}/wmediumd" -j"$(nproc)"
     install -m 0755 "${WMEDIUMD_DIR}/wmediumd/wmediumd" "${WMEDIUMD_BIN}"
+    echo "${NATIVE_FINGERPRINT}" > "${STAMP}"
+    sha256sum "${WMEDIUMD_BIN}" > "${WMEDIUMD_BIN}.meshpay-binary-sha256"
 else
     echo "=== ${WMEDIUMD_BIN} already built with +wifi6-ax5+trace; skipping rebuild ==="
 fi
 
 WMD_VER="$("${WMEDIUMD_BIN}" -V)"
 echo "Installed: ${WMD_VER}"
-if ! echo "${WMD_VER}" | grep -q "+wifi6-ax5+trace"; then
-    echo "Error: ${WMEDIUMD_BIN} -V missing +wifi6-ax5+trace marker" >&2
+if ! echo "${WMD_VER}" | grep -q "+wifi6-ax5+trace+collision-counters+contention-v2"; then
+    echo "Error: ${WMEDIUMD_BIN} -V missing +wifi6-ax5+trace+collision-counters marker" >&2
     exit 1
 fi
 

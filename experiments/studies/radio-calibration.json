@@ -1,0 +1,17 @@
+{
+  "study_id": "radio-calibration",
+  "description": "Held-out two/three-node calibration, seeds 101-105",
+  "evidence_status": "timing_calibration_passed_prediction_not_certified",
+  "run_command": [
+    "run",
+    "radio-calibration"
+  ],
+  "seeds": [
+    101,
+    102,
+    103,
+    104,
+    105
+  ],
+  "report": "/home/huydq/PHD2024-2027/meshpay/results/radio_exchange_v2/ax5-audit-r3/approved_20261203T134527Z/preflight_heldout/preflight_summary.json"
+}

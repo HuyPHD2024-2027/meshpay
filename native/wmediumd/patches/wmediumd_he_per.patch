@@ -1,0 +1,29 @@
+--- a/wmediumd/per.c
++++ b/wmediumd/per.c
+@@ -212,7 +212,7 @@
+ static double per(double ber, enum fec_rate rate, int frame_len)
+ {
+ 	/* free distances for each fec_rate */
+-	int d_free[] = { 10, 6, 5 };
++	int d_free[] = { 10, 6, 5, 4, 4 }; /* all five puncturing rates */
+ 
+ 	/* initial rate code coefficients */
+ 	double a_d[5][10] = {
+@@ -392,3 +392,17 @@
+ 
+ 	return rateset[index].mbps;
+ }
++
++/* MeshPay approximate HE PER: configured modulation/puncturing, legacy BER/FEC.
++ * Not a validated HE LDPC/link-level simulator. Never infer MCS from hwsim idx. */
++double get_error_prob_he_mcs(double sinr, int mcs, int frame_len)
++{
++    static const int qam[] = {2,4,4,16,16,64,64,64,256,256,1024,1024};
++    static const enum fec_rate coding[] = {
++        FEC_RATE_1_2,FEC_RATE_1_2,FEC_RATE_3_4,FEC_RATE_1_2,
++        FEC_RATE_3_4,FEC_RATE_2_3,FEC_RATE_3_4,FEC_RATE_5_6,
++        FEC_RATE_3_4,FEC_RATE_5_6,FEC_RATE_3_4,FEC_RATE_5_6};
++    if (mcs<0 || mcs>11 || sinr<=0) return 1.;
++    double ber=qam[mcs]==2?bpsk_ber(sinr):mqam_ber(qam[mcs],sinr);
++    return per(ber,coding[mcs],frame_len);
++}

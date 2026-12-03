@@ -1,12 +1,12 @@
 # AGENT.md — MeshPay research execution guide
 
-Read `context/context.md` and `context/byzantine/task.md` before changing protocol, attack, benchmark, plot, or presentation code. This repository is a research prototype; maintain a visible boundary between implemented behavior, measured results, hypotheses, and future work.
+Read `context/context.md` and `docs/README.md` before changing protocol, attack, benchmark, plot, or presentation code. This repository is a research prototype; maintain a visible boundary between implemented behavior, measured results, hypotheses, and future work.
 
 ## Current mission
 
-MeshPay studies resilient offline payments over opportunistic wireless networks. The current research extension introduces explicit Byzantine users and Byzantine authorities, evaluates their interaction with packet loss, authority isolation, and targeted load, and regenerates publication figures from validated runs.
+MeshPay studies resilient offline payments over opportunistic wireless networks. The current research tracks cover quorum liveness under mobility/capacity/Byzantine faults, audited Wi-Fi 6 radio validation, and proposed scheduling. Keep each publication linked to its own model revision and raw evidence.
 
-Work through `context/byzantine/task.md` in order. After every task, create or update its matching record under `context/byzantine/result/`. Do not claim a later task complete because an earlier unit test passed.
+Current research tracks and publication assets are registered under `experiments/studies/`. The former `context/byzantine/task.md` is absent in this checkout; follow the user-authorized task and current research guide. Do not equate unit-test success with measured validation.
 
 ## Current protocol and repository map
 
@@ -17,10 +17,10 @@ Work through `context/byzantine/task.md` in order. After every task, create or u
 - `meshpay/offline/weighted_quorum.py`: run-scoped performance-weighted authority snapshots.
 - `dtn/`: payload-agnostic store-carry-forward routing and bundle storage.
 - `examples/meshpay_benchmark.py`: privileged single-run benchmark entry point.
-- `scripts/run_meshpay_benchmark_matrix.py`: benchmark matrix orchestration.
+- `scripts/meshpay.py`: public research command interface; `experiments/liveness/` and `experiments/radio/` orchestrate studies.
 - `attacks/`: packet loss, authority isolation, and valid targeted payment load.
 - `meshpay/benchmark/`: payment funnel, network metrics, and reports.
-- `scripts/packet_loss/`, `scripts/authority_isolation/`, and `scripts/targeted_load/`: analysis and figures.
+- `analysis/`: radio, payment/network analysis and publication figures; `native/wmediumd/`: native radio sources and patches.
 - `logs/benchmarks/`: raw run artifacts; `figures/`: derived presentation artifacts.
 
 The payment lifecycle is:
@@ -147,7 +147,7 @@ The standalone Byzantine presentation section is `context/byzantine_actors.tex`.
 
 ## Result record
 
-Every task in `context/byzantine/task.md` owns one same-numbered file in `context/byzantine/result/` with:
+Record task scope, verification, evidence, and limitations alongside the relevant study or under `docs/reproducibility/`. Historical Byzantine task records, when present, retain their original identities. A result record contains:
 
 ```markdown
 # Task NN — title

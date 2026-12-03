@@ -36,3 +36,11 @@ figures/*/*.csv
 # Generated data placed beside Byzantine publication figures.
 /figures/byzantine_publication*/**/*.csv
 /figures/byzantine_publication*/**/*.json
+
+# Publication source tables/configuration are part of reproducible research.
+!/figures/paper_2026/**/*.csv
+!/figures/paper_2026/**/*.json
+!/figures/report_slides/**/*.csv
+!/figures/report_slides/**/*.json
+!/figures/wifi6_slides/**/*.csv
+!/figures/wifi6_slides/**/*.json

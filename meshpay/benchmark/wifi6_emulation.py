@@ -21,7 +21,7 @@ from mn_wifi.net import Mininet_wifi
 from mn_wifi.propagationModels import GetPowerGivenRange
 from mn_wifi.wmediumdConnector import WStarter, interference
 
-from analysis.wifi6_airtime import WiFi6Params
+from analysis.radio.phy import WiFi6Params
 
 
 VALID_WIFI6_MODES = ("ax2", "ax5", "ax", "g")

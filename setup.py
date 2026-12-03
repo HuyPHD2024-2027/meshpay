@@ -2,7 +2,7 @@
 
 "Setuptools params"
 
-from setuptools import setup
+from setuptools import setup, find_packages
 from os.path import join
 
 # Get version number from source tree
@@ -28,7 +28,7 @@ setup(
               'mn_wifi.services', 'mn_wifi.services.abis', 'mn_wifi.services.core',
               'meshpay', 'meshpay.cli', 'meshpay.offline', 'meshpay.offline.nodes',
               'meshpay.offline.byzantine_nodes', 'dtn'
-              ],
+              ] + find_packages(include=['analysis', 'analysis.*', 'experiments', 'experiments.*', 'meshpay.benchmark']),
     package_data={'util' : ['m'], 'mn_wifi.sumo.data': ['*.xml', '*.sumocfg'],
                   'mn_wifi.data': ['signal_table_ieee80211ax',
                                    'signal_table_ieee80211n_gi20',

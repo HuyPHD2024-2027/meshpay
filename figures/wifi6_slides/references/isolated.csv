@@ -1,0 +1,5 @@
+psdu_bytes,cw,data_rf_us,response_rf_us,rf_us,response_or_timeout_us,mean_service_us
+502,15,106.4,32,138.4,48,255.9
+502,15,106.4,32,138.4,48,255.9
+2908,15,324.0,32,356.0,48,473.5
+158,15,79.2,32,111.2,48,228.7

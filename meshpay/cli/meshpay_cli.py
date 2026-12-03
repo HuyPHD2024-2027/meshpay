@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 import socket
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -401,6 +402,7 @@ class MeshPayRuntime:
         """
         return {
             "PYTHONPATH": str(self.root_dir),
+            "MESHPAY_RADIO_SIDECAR_DIR": os.environ.get("MESHPAY_RADIO_SIDECAR_DIR"),
             "MESHPAY_PERSIST_BUNDLES": os.environ.get("MESHPAY_PERSIST_BUNDLES", "0"),
             "MESHPAY_SKIP_DELIVERY_RECEIPTS": os.environ.get("MESHPAY_SKIP_DELIVERY_RECEIPTS", "1"),
             "MESHPAY_DTN_EVENT_LOG": os.environ.get("MESHPAY_DTN_EVENT_LOG", "0"),
@@ -446,14 +448,15 @@ class MeshPayRuntime:
             trace_args = ""
             trace = getattr(self, "trace", None)
             if trace is not None:
-                trace_file = trace.directory / f"router-{node.name}.jsonl"
+                trace_suffix = ".jsonl.gz" if os.environ.get("MESHPAY_ROUTER_TRACE_GZIP") == "1" else ".jsonl"
+                trace_file = trace.directory / f"router-{node.name}{trace_suffix}"
                 role = trace.roles[node.name]
                 trace_args = (f"--trace-file {shlex.quote(str(trace_file))} "
                               f"--trace-seed {self.trace_seed} --trace-scenario {shlex.quote(self.trace_scenario_id)} "
                               f"--trace-role {shlex.quote(role)} ")
 
             cmd = (
-                f"{env_prefix} "
+                f"exec env {env_prefix} "
                 f"python3 {shlex.quote(str(self.router_file))} "
                 f"--node {shlex.quote(node.name)} "
                 f"{trace_args}"
@@ -474,7 +477,7 @@ class MeshPayRuntime:
                 f"--max-store-bytes {self.max_store_bytes} "
                 f"--contact-miss-log-interval {dtn_config.DEFAULT_CONTACT_MISS_LOG_INTERVAL} "
                 f"--success-cooldown {dtn_config.DEFAULT_SUCCESS_COOLDOWN} "
-                f"> {shlex.quote(str(log_file))} 2>&1 &"
+                f"> {shlex.quote(str(log_file))} 2>&1"
             )
 
             proc = node.popen(cmd, shell=True)
@@ -502,11 +505,21 @@ class MeshPayRuntime:
     def stop_dtn_routers(self) -> None:
         info("*** Stopping MeshPay DTN daemons\n")
 
-        for _node, proc in self.processes:
+        owned = list(self.processes)
+        managed_nodes = {node.name for node, _proc in owned}
+        for _node, proc in owned:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except ProcessLookupError:
+                    pass
+        deadline = time.monotonic() + 5.0
+        for _node, proc in owned:
             try:
-                proc.terminate()
-            except Exception:
-                pass
+                proc.wait(timeout=max(0.01, deadline-time.monotonic()))
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2.0)
 
         router_patterns = [
             "dtn/epidemic.py",
@@ -518,6 +531,8 @@ class MeshPayRuntime:
         ]
 
         for node in self.nodes:
+            if node.name in managed_nodes:
+                continue
             for pattern in router_patterns:
                 self.node_cmd(node, f"pkill -f {shlex.quote(pattern)} || true")
 
@@ -1557,7 +1572,8 @@ class MeshPayRuntime:
         with self.payment_log.open("a", encoding="utf-8") as f:
             for event in pending:
                 f.write(json.dumps(event, sort_keys=True) + "\n")
-        self._payment_log_flushed = len(self._payment_events)
+        self._payment_events.clear()
+        self._payment_log_flushed = 0
 
     def flush_payment_log(self) -> None:
         with self._log_lock:

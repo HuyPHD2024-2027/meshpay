@@ -93,6 +93,8 @@ class MeshPayBenchmarkConfig:
     wifi_mode: str = "g"
     channel: int = 5
     bw_mhz: int = 20
+    radio_model_version: int = 1
+    radio_aggregate_limit: int = 16
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -103,6 +105,12 @@ class MeshPayBenchmarkConfig:
         return data
 
     def validate(self) -> None:
+        if self.radio_model_version not in (1, 2):
+            raise ValueError("--radio-model-version must be 1 or 2")
+        if not 1 <= self.radio_aggregate_limit <= 64:
+            raise ValueError("--radio-aggregate-limit must be in [1, 64]")
+        if self.radio_model_version == 2 and self.wifi_mode != "ax5":
+            raise ValueError("radio model v2 requires --wifi-mode ax5")
         if (not math.isfinite(self.propagation_exp)
                 or not 2.0 <= self.propagation_exp <= 6.0):
             raise ValueError("--propagation-exp must be finite and in [2, 6]")

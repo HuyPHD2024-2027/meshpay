@@ -214,8 +214,10 @@ class IntfWireless(Intf):
             w_server.update_height(w_height(self.wmIface, int(height)))
 
     def setTXPowerWmediumd(self):
-        "Sends TxPower to wmediumd"
-        if wmediumd_mode.mode == w_cst.INTERFERENCE_MODE:
+        "Sends TxPower after the interface is registered with a live wmediumd."
+        # config_range precedes wmIface creation; mode can survive net.stop().
+        if (wmediumd_mode.mode == w_cst.INTERFERENCE_MODE
+                and w_server.connected and getattr(self, 'wmIface', None) is not None):
             w_server.update_txpower(w_txpower(self.wmIface, self.txpower))
 
     def setSNRWmediumd(self, ap_intf, snr):

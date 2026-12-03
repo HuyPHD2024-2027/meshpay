@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import gzip
 import json
 import math
 from pathlib import Path
@@ -50,7 +51,11 @@ class EventWriter:
     def __init__(self, path: Path, context: TraceContext):
         self.path, self.context = Path(path), context
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._stream = self.path.open("x", encoding="utf-8", buffering=1)
+        # Router traces can be large in long epidemic runs. A .gz path opts in
+        # to streaming compression while keeping the same event envelope.
+        self._stream = (gzip.open(self.path, "xt", encoding="utf-8")
+                        if self.path.suffix == ".gz" else
+                        self.path.open("x", encoding="utf-8", buffering=1))
         self._lock = threading.RLock()
         self.producer_id = uuid4().hex
         self.sequence = 0

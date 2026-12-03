@@ -1,0 +1,8 @@
+{
+  "study_id": "paper-byzantine",
+  "description": "Silent-authority and dropping-relay evidence",
+  "evidence_status": "historical_requires_run_validation",
+  "result_roots": [
+    "results/btvn_load_stress/byzantine"
+  ]
+}

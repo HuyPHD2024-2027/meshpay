@@ -6,7 +6,7 @@ import threading
 from typing import List, Optional, Set
 
 from dtn.bundle import Bundle
-from dtn.router import DTNRouter, inject_bundle, parse_args
+from dtn.router import DTNRouter, inject_bundle, parse_args, run_router
 
 
 DEFAULT_INITIAL_COPIES = 8
@@ -171,7 +171,7 @@ def main() -> None:
         trace_file=args.trace_file, trace_seed=args.trace_seed,
         trace_scenario=args.trace_scenario, trace_role=args.trace_role,
     )
-    router.run()
+    run_router(router)
 
 
 if __name__ == "__main__":
