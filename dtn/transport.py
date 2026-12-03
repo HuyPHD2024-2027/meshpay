@@ -263,15 +263,18 @@ class TCPExchangeMixin:
                 received_bytes += n
                 if not batch_data:
                     return
-                self._remember_peer_has(peer_node, batch_data.get("ack_ids", []))
+                sent_ids = {b.bundle_id for b in bundles_for_peer}
+                acknowledged = sorted(sent_ids.intersection(batch_data.get("ack_ids", [])))
+                self._remember_peer_has(peer_node, acknowledged, batch_data.get("ack_inventory"))
                 if self.trace is not None:
-                    self.trace.acknowledge(peer_node, batch_data.get("observation_ack_exchange_id"), batch_data.get("ack_ids", []))
+                    self.trace.acknowledge(peer_node, batch_data.get("observation_ack_exchange_id"), acknowledged)
                 received_count = self._process_incoming_batch(batch_data, peer_node)
-                received_ids = self._batch_bundle_ids(batch_data)
+                received_ids, receipt = self._retained_batch_receipt(batch_data)
 
                 sent_bytes += self._send(writer, {
                     "type": "exchange_ack",
                     "ids": received_ids,
+                    **receipt,
                     **({"observation_exchange_id": batch_data.get("observation_exchange_id")} if self.trace is not None else {}),
                 })
                 writer.flush()
@@ -279,11 +282,11 @@ class TCPExchangeMixin:
                 sent_count = len(bundles_for_peer)
                 self.exchange_completed(
                     peer_node=peer_node,
-                    sent_bundles=bundles_for_peer,
+                    sent_bundles=[b for b in bundles_for_peer if b.bundle_id in acknowledged],
                     received_count=received_count,
                     sent_count=sent_count,
                 )
-                if sent_count == 0 and received_count < self.max_bundles_per_exchange:
+                if sent_count == 0 and not batch_data.get("bundles"):
                     with self._sync_state_mu:
                         peer_digest = self._peer_state_digest.get(peer_node)
                     if peer_digest is not None:
@@ -482,6 +485,8 @@ class TCPExchangeMixin:
             t_p3 = time.perf_counter()
             received_bytes += n
             received_count = self._process_incoming_batch(batch_data, peer_node)
+            # Do not echo a just-received bundle back to the same sender.
+            peer_ids.update(self._batch_bundle_ids(batch_data))
 
             # 5. Select bundles WITHOUT local_snapshot so the store is rescanned
             #    and bundles received in step 4 are visible for forwarding here.
@@ -491,7 +496,7 @@ class TCPExchangeMixin:
                     local_snapshot=self._relay_visible_bundles(local_bundles, peer_node))
             )
             outgoing_batch = self._bundles_to_batch(bundles_for_peer, peer_node)
-            outgoing_batch["ack_ids"] = self._batch_bundle_ids(batch_data)
+            outgoing_batch["ack_ids"], outgoing_batch["ack_inventory"] = self._retained_batch_receipt(batch_data)
             if self.trace is not None:
                 outgoing_batch["observation_ack_exchange_id"] = batch_data.get("observation_exchange_id")
             t_p4_start = time.perf_counter()
@@ -506,12 +511,13 @@ class TCPExchangeMixin:
             received_bytes += n
             if ack.get("type") != "exchange_ack":
                 raise ConnectionError(f"invalid exchange acknowledgement: {ack!r}")
-            self._remember_peer_has(peer_node, ack.get("ids", []))
+            acknowledged = sorted({b.bundle_id for b in bundles_for_peer}.intersection(ack.get("ids", [])))
+            self._remember_peer_has(peer_node, acknowledged, ack)
             if self.trace is not None:
-                self.trace.acknowledge(peer_node, ack.get("observation_exchange_id"), ack.get("ids", []))
+                self.trace.acknowledge(peer_node, ack.get("observation_exchange_id"), acknowledged)
 
             sent_count = len(bundles_for_peer)
-            if sent_count == 0 and received_count < self.max_bundles_per_exchange:
+            if sent_count == 0 and not batch_data.get("bundles"):
                 with self._sync_state_mu:
                     peer_digest = self._peer_state_digest.get(peer_node)
                 if peer_digest is not None:
@@ -524,7 +530,7 @@ class TCPExchangeMixin:
 
             self.exchange_completed(
                 peer_node=peer_node,
-                sent_bundles=bundles_for_peer,
+                sent_bundles=[b for b in bundles_for_peer if b.bundle_id in acknowledged],
                 received_count=received_count,
                 sent_count=sent_count,
             )

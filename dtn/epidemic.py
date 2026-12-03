@@ -25,7 +25,8 @@ class EpidemicRouter(DTNRouter):
     ) -> List[Bundle]:
         known = set(peer_ids)
         bundles = local_snapshot if local_snapshot is not None else self.store.all()
-        candidates = [b for b in bundles if b.bundle_id not in known]
+        candidates = [b for b in bundles if b.bundle_id not in known
+                      and b.dst != self.node and not b.expired()]
         candidates.sort(key=lambda bundle: (bundle.dst != peer_node, bundle.created_at))
         return candidates[: self.max_bundles_per_exchange]
 

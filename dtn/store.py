@@ -73,6 +73,7 @@ class BundleStore:
         self._delivered_ids: set[str] = set()
         self._bundle_order_ids: dict[str, str] = {}
         self._add_version: int = 0
+        self._remove_version: int = 0
 
         self.max_events = max(0, int(max_events))
         self.max_bundles = max(0, int(max_bundles))
@@ -107,6 +108,19 @@ class BundleStore:
         with self._lock:
             return self._add_version
 
+    @property
+    def remove_version(self) -> int:
+        """Invalidate remote possession history after any local deletion."""
+        with self._lock:
+            self._prune_expired_unlocked()
+            return self._remove_version
+
+    def retained_receipt(self, bundle_ids: Iterable[str]) -> tuple[int, list[str]]:
+        """Atomic removal generation and IDs actually retained at receipt time."""
+        with self._lock:
+            self._prune_expired_unlocked()
+            return self._remove_version, sorted(set(bundle_ids).intersection(self._bundles))
+
     def is_empty(self) -> bool:
         """Return True when the store has no non-expired bundles."""
         with self._lock:
@@ -115,10 +129,21 @@ class BundleStore:
 
     def has(self, bundle_id: str) -> bool:
         with self._lock:
+            self._prune_expired_unlocked()
             return bundle_id in self._bundles
 
-    def save(self, bundle: Bundle) -> None:
-        """Store a bundle in memory and wake exchange loops."""
+    def save(self, bundle: Bundle) -> bool:
+        """Admit a bundle and report actual retention; reject before eviction."""
+        if bundle.expired() or bundle.size_bytes < 0:
+            return False
+        if self.max_bytes > 0 and bundle.size_bytes > self.max_bytes:
+            with self._lock:
+                self.diagnostics["capacity_drops"] += 1
+            self.record_event({"event": "buffer_capacity_drop",
+                               "incoming_bundle_id": bundle.bundle_id,
+                               "evicted_bundle_id": None,
+                               "reason": "oversized_bundle"})
+            return False
         evictions: list[dict] = []
         rejected = False
         with self._lock:
@@ -138,6 +163,7 @@ class BundleStore:
                         key=lambda b: (0 if len(b.hops) > 1 else 1, b.created_at, b.bundle_id),
                     )
                     self._bundles.pop(victim.bundle_id, None)
+                    self._remove_version += 1
                     self._bundle_order_ids.pop(victim.bundle_id, None)
                     self.diagnostics["bundles_deleted"] += 1
                     self.diagnostics["capacity_drops"] += 1
@@ -147,20 +173,6 @@ class BundleStore:
                         "incoming_bundle_id": bundle.bundle_id,
                         "stored_bundles": len(self._bundles),
                     })
-                if (
-                    not self._bundles
-                    and self.max_bytes > 0
-                    and bundle.size_bytes > self.max_bytes
-                    and self.max_bundles == 0
-                ):
-                    self.diagnostics["capacity_drops"] += 1
-                    evictions.append({
-                        "event": "buffer_capacity_drop",
-                        "evicted_bundle_id": bundle.bundle_id,
-                        "incoming_bundle_id": bundle.bundle_id,
-                        "stored_bundles": 0,
-                    })
-                    rejected = True
 
             if not rejected:
                 self._bundles[bundle.bundle_id] = bundle
@@ -168,16 +180,12 @@ class BundleStore:
                 self._add_version += 1
                 self.diagnostics["bundles_saved"] += 1
 
-                if self._payload_type(bundle) == "confirmation_order":
-                    order_id = self._order_id_for_bundle(bundle)
-                    if order_id:
-                        self._confirmed_order_ids.add(order_id)
-                        self._prune_by_order_id_unlocked(order_id)
 
         for event in evictions:
             self.record_event(event)
         if not rejected:
             self.new_bundle_event.set()
+        return not rejected
 
     def load(self, bundle_id: str) -> Optional[Bundle]:
         with self._lock:
@@ -192,6 +200,7 @@ class BundleStore:
             removed = self._bundles.pop(bundle_id, None)
             self._bundle_order_ids.pop(bundle_id, None)
             if removed is not None:
+                self._remove_version += 1
                 self.diagnostics["bundles_deleted"] += 1
             return removed is not None
 
@@ -321,8 +330,6 @@ class BundleStore:
         order_id = self._order_id_for_bundle(bundle)
         if order_id:
             self._bundle_order_ids[bundle.bundle_id] = order_id
-            if self._payload_type(bundle) == "confirmation_order":
-                self._confirmed_order_ids.add(order_id)
         else:
             self._bundle_order_ids.pop(bundle.bundle_id, None)
 
@@ -335,6 +342,7 @@ class BundleStore:
         ]
         for bid in to_delete:
             self._bundles.pop(bid, None)
+            self._remove_version += 1
             self._bundle_order_ids.pop(bid, None)
             self.diagnostics["bundles_deleted"] += 1
         if to_delete:
@@ -350,5 +358,6 @@ class BundleStore:
                                    "dst": bundle.dst, "created_at": bundle.created_at, "ttl": bundle.ttl,
                                    "reason": "ttl_expired"})
             self._bundles.pop(bid, None)
+            self._remove_version += 1
             self._bundle_order_ids.pop(bid, None)
             self.diagnostics["bundles_deleted"] += 1

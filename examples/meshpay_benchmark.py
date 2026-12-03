@@ -984,8 +984,6 @@ def _restore_env(previous: dict[str, str | None]) -> None:
 
 
 def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> None:
-    if config.routing.startswith("dtn7-") and trace_enabled:
-        raise ValueError("Python DTN router traces are unavailable for DTN7; native radio traces remain independent")
     router_file = router_file_for(config.routing)
     prepare_log_dir(config)
     byzantine_metadata = resolve_byzantine_metadata(config)
@@ -1108,10 +1106,6 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
         # Runtime records payment events in memory to avoid payment.log writes
         # on the hot path.  Flush once before the existing metrics collector
         # reads payment.log.
-        if config.routing.startswith("dtn7-"):
-            failed = [node.name for node, proc in runtime.processes if proc.poll() is not None]
-            if failed:
-                raise RuntimeError(f"DTN7 bridges exited during run: {failed}; results invalid")
         runtime.flush_payment_log()
 
         payment_metrics = collect_payment_metrics(

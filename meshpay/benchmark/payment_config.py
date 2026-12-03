@@ -12,7 +12,6 @@ from meshpay.offline.byzantine_nodes import load_byzantine_plan
 ROOT_DIR = Path(__file__).resolve().parents[2]
 ROUTER_FILES = {name: ROOT_DIR / 'dtn' / filename for name, filename in {
     'epidemic': 'epidemic.py', 'spray-and-wait': 'spray_and_wait.py', 'prophet': 'prophet.py',
-    'dtn7-epidemic': 'dtn7_bridge.py', 'dtn7-spray-and-wait': 'dtn7_bridge.py',
 }.items()}
 VALID_WIFI_MODES = ("g", "ax2", "ax5", "ax")
 
@@ -106,13 +105,6 @@ class MeshPayBenchmarkConfig:
         return data
 
     def validate(self) -> None:
-        if self.routing.startswith("dtn7-"):
-            if self.medium != "adhoc" or self.attack != "none" or self.byzantine_config is not None:
-                raise ValueError("experimental DTN7 baseline supports benign ad-hoc runs only")
-            if self.max_store_bundles or self.max_store_bytes:
-                raise ValueError("DTN7 memory-store capacity limits are not implemented by the bridge")
-            if self.max_bundles_per_exchange != 64 or self.max_bytes_per_exchange != 1048576:
-                raise ValueError("MeshPay exchange limits do not apply to DTN7")
         if self.radio_model_version not in (1, 2):
             raise ValueError("--radio-model-version must be 1 or 2")
         if not 1 <= self.radio_aggregate_limit <= 64:
