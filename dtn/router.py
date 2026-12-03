@@ -153,13 +153,13 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
         self._session_mu = threading.RLock()
         self._peer_sessions: Dict[Tuple[str, str, int], tuple] = {}
 
-        # Incremental exact peer inventories. Summaries advertise a bounded
-        # delta; bundle acknowledgements make the knowledge authoritative.
+        # Receipt-driven peer history. Remote deletions invalidate stale possession.
         self._inventory_mu = threading.RLock()
         self._router_epoch = uuid.uuid4().hex
         self._peer_epochs: Dict[str, str] = {}
         self._peer_known_ids: Dict[str, Set[str]] = {}
-        self._announced_local_ids: Dict[str, Set[str]] = {}
+        self._peer_inventory_versions: Dict[str, int] = {}
+        self._history_local_remove_version = 0
 
         # One persistent daemon -> runtime delivery connection replaces one
         # Unix connection and handler thread per delivered bundle.
@@ -290,6 +290,8 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
     def _relay_visible_bundles(self, bundles: List[Bundle], peer_node: str) -> List[Bundle]:
         visible = []
         for bundle in bundles:
+            if bundle.dst == self.node or bundle.expired():
+                continue
             wire_bytes = (len(_encode_message({"type": "bundle_batch", "bundles": [bundle.to_dict()]}).encode("utf-8"))
                           if self.contact_budget.applies(bundle, peer_node) else 0)
             budget_decision = self.contact_budget.decision(bundle, peer_node, wire_bytes, now=time.time())
@@ -331,7 +333,7 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
 
     def _local_state_digest(self) -> Optional[str]:
         """Return a monotonic store add-version digest, or None to disable digest skipping."""
-        return f"{self._router_epoch}:{self.store.add_version}"
+        return f"{self._router_epoch}:{self.store.add_version}:{self.store.remove_version}"
 
     def _record_peer_digest(
         self,
@@ -397,44 +399,65 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
         local_bundles: List[Bundle],
         local_ids: Set[str],
     ) -> dict:
-        """Build a bounded incremental inventory summary for one peer."""
-        with self._inventory_mu:
-            announced = self._announced_local_ids.setdefault(peer_node, set())
-            candidates = [b for b in local_bundles if b.bundle_id not in announced]
-            candidates.sort(key=lambda bundle: bundle.created_at, reverse=True)
-            ids = [b.bundle_id for b in candidates[: self.max_summary_ids]]
-            announced.update(ids)
-            # Do not retain IDs already pruned from the local store forever.
-            if len(announced) > max(len(local_ids) * 2, self.max_summary_ids * 2):
-                announced.intersection_update(local_ids)
+        """Small control message: routing metadata and possession-history generation.
+
+        DTN7-inspired forwarding history replaces repeatedly advertising bundle IDs.
+        A receiver acknowledges current retention, not merely decoded bytes.
+        """
         return {
             "type": "summary",
             "node": self.node,
             "epoch": self._router_epoch,
-            "ids": ids,
+            "inventory_version": self.store.remove_version,
+            "inventory_mode": "receipt_history_v1",
+            "ids": [],
             "store_count": len(local_ids),
-            "summary_complete": len(local_ids) <= len(ids),
+            "summary_complete": not local_ids,
             "routing": self.summary_metadata(),
         }
 
     def _observe_peer_inventory(self, peer_node: str, summary: dict) -> Set[str]:
-        """Merge a peer's bounded summary and return cumulative exact knowledge."""
+        """Reset receipt history if the peer restarted or removed any bundle."""
         epoch = str(summary.get("epoch", "legacy"))
         ids = {str(bundle_id) for bundle_id in summary.get("ids", [])}
+        version = summary.get("inventory_version")
         with self._inventory_mu:
-            if self._peer_epochs.get(peer_node) != epoch:
+            old_version = self._peer_inventory_versions.get(peer_node)
+            if (self._peer_epochs.get(peer_node) == epoch and isinstance(version, int)
+                    and isinstance(old_version, int) and version < old_version):
+                return set(self._peer_known_ids.get(peer_node, ()))
+            if (self._peer_epochs.get(peer_node) != epoch
+                    or old_version != version or version is None):
                 self._peer_epochs[peer_node] = epoch
+                self._peer_inventory_versions[peer_node] = version
                 self._peer_known_ids[peer_node] = set()
-                self._announced_local_ids[peer_node] = set()
             known = self._peer_known_ids.setdefault(peer_node, set())
             known.update(ids)
+            # Clean history only when local storage actually loses bundles.
+            local_generation = self.store.remove_version
+            if local_generation != self._history_local_remove_version:
+                local_ids = self.store.ids()
+                for cached in self._peer_known_ids.values():
+                    cached.intersection_update(local_ids)
+                self._history_local_remove_version = local_generation
             return set(known)
 
-    def _remember_peer_has(self, peer_node: str, bundle_ids) -> None:
+    def _remember_peer_has(self, peer_node: str, bundle_ids, receipt: dict | None = None) -> None:
         with self._inventory_mu:
+            if receipt is not None and "inventory_version" in receipt:
+                epoch, version = receipt.get("epoch"), receipt["inventory_version"]
+                old_version = self._peer_inventory_versions.get(peer_node)
+                if (self._peer_epochs.get(peer_node) == epoch and isinstance(version, int)
+                        and isinstance(old_version, int) and version < old_version):
+                    return
+                self._observe_peer_inventory(peer_node, receipt)
             self._peer_known_ids.setdefault(peer_node, set()).update(
                 str(bundle_id) for bundle_id in bundle_ids if bundle_id
             )
+
+    def _retained_batch_receipt(self, batch_data: dict) -> tuple[list[str], dict]:
+        version, ids = self.store.retained_receipt(self._batch_bundle_ids(batch_data))
+        return ids, {"epoch": self._router_epoch, "inventory_version": version}
 
     @staticmethod
     def _batch_bundle_ids(batch_data: dict) -> List[str]:
@@ -507,20 +530,6 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
                                    "ttl": bundle.ttl, "reason": "expired_on_arrival"})
             return False
 
-        # Vaccine pruning: drop superseded transfer/signed bundles.
-        if isinstance(bundle.payload, dict):
-            ptype = bundle.payload.get("type")
-            if ptype in {"transfer_order", "signed_transfer_order"}:
-                order_id = (
-                    bundle.payload.get("data", {}).get("order_id")
-                    or bundle.payload.get("data", {}).get("i")
-                )
-                if order_id and order_id in self.store.confirmed_order_ids:
-                    if self.trace is not None:
-                        self.record_event({"event": "bundle_dropped", "bundle_id": bundle.bundle_id,
-                                           "reason": "superseded_by_confirmation"})
-                    return False
-
         if self.store.has(bundle.bundle_id):
             if self.trace is not None:
                 self.record_event({"event": "bundle_dropped", "bundle_id": bundle.bundle_id,
@@ -528,7 +537,8 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
             return False
 
         bundle.add_hop(self.node)
-        self.store.save(bundle)
+        if not self.store.save(bundle):
+            return False
 
         self.record_event({
             "event":      "received",
