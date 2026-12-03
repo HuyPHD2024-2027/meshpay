@@ -112,7 +112,6 @@ class BundleStore:
     def remove_version(self) -> int:
         """Invalidate remote possession history after any local deletion."""
         with self._lock:
-            self._prune_expired_unlocked()
             return self._remove_version
 
     def retained_receipt(self, bundle_ids: Iterable[str]) -> tuple[int, list[str]]:
@@ -129,8 +128,8 @@ class BundleStore:
 
     def has(self, bundle_id: str) -> bool:
         with self._lock:
-            self._prune_expired_unlocked()
-            return bundle_id in self._bundles
+            bundle = self._bundles.get(bundle_id)
+            return bundle is not None and not bundle.expired()
 
     def save(self, bundle: Bundle) -> bool:
         """Admit a bundle and report actual retention; reject before eviction."""
@@ -145,7 +144,6 @@ class BundleStore:
                                "reason": "oversized_bundle"})
             return False
         evictions: list[dict] = []
-        rejected = False
         with self._lock:
             is_new = bundle.bundle_id not in self._bundles
             if is_new and (self.max_bundles > 0 or self.max_bytes > 0):
@@ -174,18 +172,15 @@ class BundleStore:
                         "stored_bundles": len(self._bundles),
                     })
 
-            if not rejected:
-                self._bundles[bundle.bundle_id] = bundle
-                self._index_bundle_unlocked(bundle)
-                self._add_version += 1
-                self.diagnostics["bundles_saved"] += 1
-
+            self._bundles[bundle.bundle_id] = bundle
+            self._index_bundle_unlocked(bundle)
+            self._add_version += 1
+            self.diagnostics["bundles_saved"] += 1
 
         for event in evictions:
             self.record_event(event)
-        if not rejected:
-            self.new_bundle_event.set()
-        return not rejected
+        self.new_bundle_event.set()
+        return True
 
     def load(self, bundle_id: str) -> Optional[Bundle]:
         with self._lock:

@@ -35,6 +35,14 @@ class ReferenceSemanticsTest(unittest.TestCase):
         known = a._observe_peer_inventory("b", b._summary_message("a", *b.store.snapshot()))
         self.assertEqual(a.select_bundles_for_peer(known, "b"), [item])
 
+    def test_delayed_receipt_cannot_restore_evicted_history(self):
+        r = EpidemicRouter("a", self.root)
+        bundle = Bundle.create("a", "c", {"x": 1})
+        r.store.save(bundle)
+        r._observe_peer_inventory("b", {"epoch": "e", "inventory_version": 2, "ids": []})
+        r._remember_peer_has("b", [bundle.bundle_id], {"epoch": "e", "inventory_version": 1})
+        self.assertNotIn(bundle.bundle_id, r._peer_known_ids["b"])
+
     def test_receipt_only_retained_ids(self):
         r = EpidemicRouter("b", self.root / "b", max_store_bundles=1)
         x = Bundle.create("a", "c", {"x": 1})

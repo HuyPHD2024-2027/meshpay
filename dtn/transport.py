@@ -411,7 +411,7 @@ class TCPExchangeMixin:
         peer_port: int,
         force: bool = False,
     ) -> None:
-        """Attempt one pipelined TCP summary-vector bundle exchange.
+        """Attempt one pipelined TCP receipt-history bundle exchange.
 
         Protocol:
             client → opening_summary

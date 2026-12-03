@@ -153,13 +153,13 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
         self._session_mu = threading.RLock()
         self._peer_sessions: Dict[Tuple[str, str, int], tuple] = {}
 
-        # Incremental exact peer inventories. Summaries advertise a bounded
-        # delta; bundle acknowledgements make the knowledge authoritative.
+        # Receipt-driven peer history. Remote deletions invalidate stale possession.
         self._inventory_mu = threading.RLock()
         self._router_epoch = uuid.uuid4().hex
         self._peer_epochs: Dict[str, str] = {}
         self._peer_known_ids: Dict[str, Set[str]] = {}
         self._peer_inventory_versions: Dict[str, int] = {}
+        self._history_local_remove_version = 0
 
         # One persistent daemon -> runtime delivery connection replaces one
         # Unix connection and handler thread per delivered bundle.
@@ -422,21 +422,34 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
         ids = {str(bundle_id) for bundle_id in summary.get("ids", [])}
         version = summary.get("inventory_version")
         with self._inventory_mu:
+            old_version = self._peer_inventory_versions.get(peer_node)
+            if (self._peer_epochs.get(peer_node) == epoch and isinstance(version, int)
+                    and isinstance(old_version, int) and version < old_version):
+                return set(self._peer_known_ids.get(peer_node, ()))
             if (self._peer_epochs.get(peer_node) != epoch
-                    or self._peer_inventory_versions.get(peer_node) != version
-                    or version is None):
+                    or old_version != version or version is None):
                 self._peer_epochs[peer_node] = epoch
                 self._peer_inventory_versions[peer_node] = version
                 self._peer_known_ids[peer_node] = set()
             known = self._peer_known_ids.setdefault(peer_node, set())
             known.update(ids)
-            # Only keep history for bundles this node can still forward.
-            known.intersection_update(self.store.ids())
+            # Clean history only when local storage actually loses bundles.
+            local_generation = self.store.remove_version
+            if local_generation != self._history_local_remove_version:
+                local_ids = self.store.ids()
+                for cached in self._peer_known_ids.values():
+                    cached.intersection_update(local_ids)
+                self._history_local_remove_version = local_generation
             return set(known)
 
     def _remember_peer_has(self, peer_node: str, bundle_ids, receipt: dict | None = None) -> None:
         with self._inventory_mu:
             if receipt is not None and "inventory_version" in receipt:
+                epoch, version = receipt.get("epoch"), receipt["inventory_version"]
+                old_version = self._peer_inventory_versions.get(peer_node)
+                if (self._peer_epochs.get(peer_node) == epoch and isinstance(version, int)
+                        and isinstance(old_version, int) and version < old_version):
+                    return
                 self._observe_peer_inventory(peer_node, receipt)
             self._peer_known_ids.setdefault(peer_node, set()).update(
                 str(bundle_id) for bundle_id in bundle_ids if bundle_id
