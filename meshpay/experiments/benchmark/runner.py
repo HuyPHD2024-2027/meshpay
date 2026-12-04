@@ -67,7 +67,7 @@ from meshpay.experiments.benchmark.scenarios import (
     station_params, build_initial_balances, create_meshpay_nodes,
     add_wireless_links, configure_mobility, create_wireless_network,
 )
-from meshpay.experiments.benchmark.collectors import NetworkStatsCollector, RawNetworkStatsCollector
+from meshpay.experiments.benchmark.collectors import NetworkStatsCollector, RawNetworkStatsCollector, PositionCollector
 
 DEFAULT_LOG_DIR = ROOT_DIR / "results" / "benchmarks" / "meshpay_offline"
 
@@ -1084,6 +1084,7 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
     ended_at = started_at
     traffic_ended_at = started_at
     stats_collector = None
+    position_collector = PositionCollector(config.log_dir / "positions.jsonl", nodes) if trace_enabled else None
 
     previous_env = _set_lightweight_dtn_metric_env()
     continuous_env = "MESHPAY_DTN_CONTINUOUS_CONTACT"
@@ -1095,6 +1096,8 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
 
     try:
         runtime.start()
+        if position_collector is not None:
+            position_collector.start()
 
         if config.warmup > 0:
             info(f"*** Warm-up: waiting {config.warmup:.2f}s\n")
@@ -1113,6 +1116,8 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
             time.sleep(config.settle_time)
 
         ended_at = time.time()
+        if position_collector is not None:
+            position_collector.stop()
 
         if stats_collector is not None:
             stats_collector.stop()
@@ -1184,6 +1189,8 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
 
     finally:
         _restore_env(previous_env)
+        if position_collector is not None:
+            position_collector.stop()
 
         if stats_collector is not None:
             stats_collector.stop()
