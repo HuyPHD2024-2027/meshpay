@@ -55,6 +55,7 @@ class BundleStore:
     ) -> None:
         self.path = Path(path) if path is not None else Path("")
 
+        self.legacy_vaccine_pruning = _env_true("MESHPAY_DTN_LEGACY_VACCINE_PRUNING", False)
         self._write_event_log = _env_true("MESHPAY_DTN_EVENT_LOG", False)
         self._write_delivered_log = _env_true("MESHPAY_DTN_DELIVERED_LOG", False)
         self._event_filter = os.environ.get("MESHPAY_DTN_EVENT_FILTER", "metrics").strip().lower()
@@ -86,6 +87,7 @@ class BundleStore:
             "bundles_deleted": 0,
             "capacity_drops": 0,
             "confirmation_prunes": 0,
+            "superseded_drops": 0,
             "events_recorded": 0,
             "events_written": 0,
             "delivered_written": 0,
@@ -145,6 +147,11 @@ class BundleStore:
             return False
         evictions: list[dict] = []
         with self._lock:
+            if (self.legacy_vaccine_pruning
+                    and self._payload_type(bundle) in {"transfer_order", "signed_transfer_order"}
+                    and self._order_id_for_bundle(bundle) in self._confirmed_order_ids):
+                self.diagnostics["superseded_drops"] += 1
+                return False
             is_new = bundle.bundle_id not in self._bundles
             if is_new and (self.max_bundles > 0 or self.max_bytes > 0):
                 self._prune_expired_unlocked()
@@ -176,6 +183,12 @@ class BundleStore:
             self._index_bundle_unlocked(bundle)
             self._add_version += 1
             self.diagnostics["bundles_saved"] += 1
+            # Historical trusted-only experiment: metadata is not authenticated here.
+            if self.legacy_vaccine_pruning and self._payload_type(bundle) == "confirmation_order":
+                order_id = self._order_id_for_bundle(bundle)
+                if order_id:
+                    self._confirmed_order_ids.add(order_id)
+                    self._prune_by_order_id_unlocked(order_id)
 
         for event in evictions:
             self.record_event(event)
