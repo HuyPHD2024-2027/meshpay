@@ -1,38 +1,48 @@
-# Cleanup inventory and next refactor steps
+# Checkout cleanup and historical recovery
 
-Baseline: feat/byzantine-nodes at 440ae618. This change only reorganizes publication artifacts, switches new plot output to PNG and removes generated packaging metadata. The newer local candidate worktree work/he-su-validation-20261204 (fadfb21e in the handoff) is not present on the GitHub remote; do not treat this branch as containing those fixes.
+The cleanup is stacked on feat/byzantine-nodes at 440ae618. The previous PR state, `2eef0506c662e3336492706d9e244610911001fb`, contains all removed files and is an ancestor of the cleanup commit. No separate archive directory or binary copy is needed in the current checkout. Git history is not rewritten.
 
-## Measured baseline
+## Removed from active checkout
 
-Git tree inventory, regular tracked blobs, uncompressed content bytes (not clone size, Git history size, installed dependency size, runtime memory or raw local results).
+- 48 historical PNGs (9,987,258 bytes); 7 historical PDF/JPEG publication images (157,919 bytes). The 61 publication placements and their checksums remain recorded.
+- Five reference PDFs (3,661,530 bytes), four archived research notes (67,708 bytes), and the previous refactor audit JSON (89,812 bytes).
+- Satellite demo and its two dedicated data files (3,364,989 bytes). This optional upstream example is no longer shipped in the active checkout; the satellite runtime API and other Mininet-WiFi examples remain.
+- The obsolete FastPay evaluation launcher (3,164 bytes), which invokes a nonexistent fastpay_evaluation.py, and a redundant approved-run shell wrapper (173 bytes). Use the existing Python CLI instead.
+- Five generated packaging metadata files (7,901 bytes) removed in the first cleanup commit.
+- The small artifact-layout regression module is consolidated into test_research_layout.py; its checks are adapted for the new local-only image policy. No test fixture or test coverage is intentionally discarded.
 
-| Item | Files | Bytes |
-|---|---:|---:|
-| Entire tracked baseline | 593 | 24,108,250 |
-| Old figures/ subtree | 100 | 11,385,698 |
-| PNG assets | 48 | 9,987,258 |
-| Historical PDF panels | 6 | 71,551 |
-| Historical JPEG layout | 1 | 86,368 |
-| Generated mininet_wifi.egg-info | 5 | 7,901 |
+Existing numerical source tables, radio validation receipts, experiment specifications, native sources, routing implementations and test fixtures remain. Low reference count alone is not proof of dead code. Legacy radio workflows remain useful for matched historical comparisons.
 
-Moving assets alone saves zero bytes. All historical publication inputs keep their original blob identities; no source tables, reference PDFs or raw experiment results are deleted. The five setuptools-generated metadata files are removed from version control and ignored; setuptools recreates them on installation. This is checkout cleanup, not a radio/DTN performance optimization.
+## Historical recovery
 
-## Further candidates (not deleted)
+Restore only publication images required by a deck/paper, with SHA-256 verification:
 
-| Candidate | Potential uncompressed checkout savings | Required evidence before removal |
-|---|---:|---|
-| 48 curated PNGs | 9,987,258 B (41.43% of baseline) | Preserve immutable archive and verified inputs, provide a hash-checked restore workflow, test every publication consumer. |
-| Six duplicate radio configuration/reference/status copies | 11,502 B | Confirm every consumer, replace redundant paths with a canonical catalog reference; retain snapshots. Identical Git blobs already deduplicate in Git object storage. |
-| examples/satellites.txt and examples/map.png | 3,363,202 B (13.95%) | Verify upstream ownership and example/runtime dependencies; archive or move to optional upstream distribution, do not delete blindly. |
-| Five docs/references PDFs | 3,661,530 B (15.19%) | Preserve originals and bibliographic provenance in a verified external reference archive. |
-| Historical PDF/JPEG publication inputs | 157,919 B (0.66%) | Verify all external LaTeX consumers; preserve original historical bytes outside active output before removing from tracked tree. |
+```bash
+python3 scripts/meshpay.py restore-assets report-slides
+python3 scripts/meshpay.py publish report-slides --check-only
+```
 
-The PNG-only rule concerns generated figures, not reference documents or compiled papers/decks. PNG may be larger than vector PDF; eliminating dual output reduces the number of generated image files from two to one in affected exporters, not necessarily their storage by 50%.
+Use `restore-assets all` for every registered historical asset, or regenerate new PNGs from their recorded run and update provenance. Restoration never overwrites differing local assets. A shallow clone needs the historical commit fetched before recovery. Generated/restored images stay ignored.
 
-## Package migration after integrating the local candidate
+For other removed historical files, use Git directly, e.g.:
 
-First push the candidate branch and preserve local differences; merge/rebase the artifact changes on the authoritative candidate. Then migrate one layer at a time: dtn/ -> meshpay/dtn/, native/wmediumd/ -> meshpay/network/wifi6/native/, analysis/ -> meshpay/analysis/, experiments/ -> meshpay/experiments/, attacks/ -> meshpay/attacks/, meshpay/offline/ -> meshpay/payments/. Centralize root/resource policy; update package discovery, dynamic hook strings, native build paths, subprocess daemon launch paths, compatibility imports and tests in the same commit as each move. Preserve wire discriminators and source fingerprints. Upstream Mininet-WiFi dependencies must remain intact until their ownership and build requirements are proven.
+```bash
+git show 2eef0506c662e3336492706d9e244610911001fb:docs/references/fastpay.pdf > /tmp/fastpay.pdf
+git show 2eef0506c662e3336492706d9e244610911001fb:docs/reproducibility/refactor_audit.json > /tmp/refactor_audit.json
+```
 
-## Verification gates
+To recover the retired satellite demo or archived notes, use `git restore --source=2eef0506c662e3336492706d9e244610911001fb --worktree -- <path>` only if you intend to restore that path. No new archive file is committed. Old PDFs are historical documents, not new generated figures.
 
-The Git tree can be inspected remotely. Run the new artifact-layout tests and the complete existing suite on the authoritative Linux checkout; do not infer passing tests from a Git commit. Verify publication asset hashes and external LaTeX source paths, migrate explicit PDF panel references, and compile the deck. No routing, RF model or payment behavior should change in a structural PR. Run matched native and live checks after the candidate integration, not on a stale source snapshot.
+## Current commands
+
+```bash
+python3 scripts/meshpay.py check all
+python3 scripts/meshpay.py check radio --native
+sudo python3 scripts/meshpay.py run radio-base
+```
+
+Do not remove the native patch, benchmark scripts, test fixtures or previous radio implementations merely because they have one caller. The source-level refactor and local candidate integration are separate work. The newer work/he-su-validation-20261204 candidate (fadfb21e in the handoff) was not available on the GitHub remote during this audit.
+
+## Measurement and validation
+
+Use Git tree blob sizes for the tracked checkout comparison, not compressed clone size, Git history size, or raw local results. This structural cleanup does not establish improved RF, DTN or payment performance. Before merging, run the regression suite and check the external LaTeX consumers; full Linux/native emulation is not verified by Git tree inspection.

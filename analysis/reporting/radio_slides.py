@@ -44,6 +44,7 @@ def main():
         name=Path(asset['destination']).with_suffix('.png').name
         asset['destination']=str(Path(asset['destination']).with_suffix('.png'))
         asset['canonical']=str((canonical/name).relative_to(ROOT))
+        asset.pop('snapshot_commit',None)
         asset['sha256']=hashlib.sha256((canonical/name).read_bytes()).hexdigest()
         asset['evidence_status']='measured_emulator_run' if status.get('status')=='MEASURED' else 'pending_measurement'
         asset['run']=status.get('run')

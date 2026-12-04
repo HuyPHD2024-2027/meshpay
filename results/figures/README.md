@@ -1,13 +1,17 @@
 # Research figures and source tables
 
-All new generated figures are PNG, normally at publication resolution. Results and figures belong together:
+New figures are generated as PNG only. Numerical source tables and evidence records remain tracked; generated images and raw run outputs are local and ignored by Git.
 
-- `results/<study>/<run>/`: local raw observations, logs, manifests and run-specific figures.
-- `results/figures/<study-or-publication>/`: derived PNGs, source tables and evidence records.
-- `results/legacy_publication_assets/`: existing PDF/JPEG publication inputs, frozen with their original hashes. These are not new generated figures.
+- `results/<study>/<run>/`: raw observations, logs, manifests and run-specific figures.
+- `results/figures/<study-or-publication>/`: generated PNGs, source tables and evidence records.
 
-The tracked publication asset catalog remains `experiments/studies/publications.json`. Its canonical paths now refer to `results/`; historical consumer destinations remain unchanged until replacement figures are explicitly published. Existing pending panels remain pending, not measured evidence.
+The tracked publication asset catalog is `experiments/studies/publications.json`. Historical images (including legacy PDF/JPEG panels) are not stored in the checkout. Restore only what is needed using:
 
-Raw runs and non-curated result directories are ignored by Git. Never remove raw evidence to shrink the codebase. To publish new radio panels, first change the external deck's explicit panel extensions to PNG and archive the old PDF panels outside its active include directory. Final compiled papers and presentations may still be PDFs.
+```bash
+python3 scripts/meshpay.py restore-assets report-slides
+python3 scripts/meshpay.py publish report-slides --check-only
+```
 
-Run `python3 scripts/meshpay.py publish TARGET --check-only` for asset validation (requires the external LaTeX source checkout).
+The restore command reads the recorded Git snapshot, verifies the expected SHA-256 and refuses to replace changed local figures. A shallow clone may require fetching the snapshot's history first. For newly generated figures, regenerate from the recorded study and update its provenance; do not treat pending panels as measurements.
+
+Final compiled papers and presentations can still be PDFs. Before publishing new radio PNGs, migrate explicit PDF references in the external LaTeX source and move stale PDF panels out of the active include directory. Never delete raw evidence to shrink the codebase.

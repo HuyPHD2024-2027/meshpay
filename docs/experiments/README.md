@@ -10,6 +10,7 @@ python3 scripts/meshpay.py run radio-base --dry-run
 sudo python3 scripts/meshpay.py run radio-base
 python3 scripts/meshpay.py index --output results/catalog.json
 python3 scripts/meshpay.py compact-failed FAILED_RUN
+python3 scripts/meshpay.py restore-assets all
 python3 scripts/meshpay.py publish paper-2026 --check-only
 python3 scripts/meshpay.py publish report-slides
 python3 scripts/meshpay.py publish wifi6-slides
@@ -39,6 +40,4 @@ experiments, current radio validation, and proposed scheduling work. Historical
 Campaign T and load-stress outputs remain at their original paths; source
 relocation does not relabel their radio model or imply fresh validation.
 
-The compatibility shell entrypoint `scripts/radio_exchange/run_approved.sh`
-forwards to `scripts/meshpay.py run radio-base`. Other redundant shell launchers
-and unused exploratory plotting commands were removed with a recovery snapshot.
+Use `python3 scripts/meshpay.py run radio-base` instead of the removed compatibility shell wrapper. All current workflows use the same Python CLI.

@@ -21,6 +21,7 @@ python3 scripts/meshpay.py check radio --native
 python3 scripts/meshpay.py run radio-base --dry-run
 sudo python3 scripts/meshpay.py run radio-base
 python3 scripts/meshpay.py index --output results/catalog.json
+python3 scripts/meshpay.py restore-assets all
 python3 scripts/meshpay.py publish paper-2026
 python3 scripts/meshpay.py publish report-slides
 python3 scripts/meshpay.py publish wifi6-slides
@@ -28,8 +29,7 @@ python3 scripts/meshpay.py publish wifi6-slides
 
 Tests and analysis normally run without root. Native installation and Mininet
 execution require root. Under sudo, checks use the invoking user's pytest.
-`examples/meshpay_benchmark.py` remains the privileged single-run benchmark API;
-`scripts/radio_exchange/run_approved.sh` forwards to the current radio workflow.
+`examples/meshpay_benchmark.py` remains the privileged single-run benchmark API.
 See [INSTALL](INSTALL) for the underlying Mininet-WiFi environment.
 
 ## Repository map
@@ -44,9 +44,8 @@ See [INSTALL](INSTALL) for the underlying Mininet-WiFi environment.
 | `native/wmediumd/` | Custom radio implementation and patches |
 | `tests/` | Unit, integration and regression verification with preserved fixtures |
 | `results/` | Immutable raw run evidence and generated run catalog |
-| `results/figures/` | Canonical PNG assets and supporting tables for current publications |
-| `results/legacy_publication_assets/` | Frozen historical non-PNG publication inputs |
-| `docs/` | Current guidance, historical notes and reference PDFs |
+| `results/figures/` | Local generated PNGs and tracked numerical source tables |
+| `docs/` | Current research and operational guidance |
 
 Mininet-WiFi infrastructure under `mn_wifi/`, `bin/`, `hostap/` and the upstream
 examples remains available. The refactor does not redesign routing or change
@@ -64,5 +63,4 @@ consumers and evidence status for the current paper and both slide decks.
 A successful process, unit test or figure-integrity check does not establish a
 valid experiment. Preserve model revisions, exact run IDs, confirmation versus
 acceptance, run-end censoring and missing evidence. The results layout and PNG-only policy are documented in [results/figures/README.md](results/figures/README.md).
-The detailed cleanup and
-recovery record is [refactor_audit.json](docs/reproducibility/refactor_audit.json).
+See [cleanup inventory](docs/reproducibility/cleanup_inventory.md) for historical recovery commands and measured savings.

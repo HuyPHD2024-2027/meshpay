@@ -91,7 +91,7 @@ Reproduce the calculated CSV/JSON references in a fresh directory:
 python3 -m analysis.radio.references --output NEW_REFERENCE_DIR
 ```
 
-Workspace outputs: `figures/wifi6_slides/references/`.
+Workspace outputs: `results/figures/wifi6_slides/references/`.
 Bianchi's original saturated DCF model is used with declared HE slot durations:
 [original paper](https://lig-membres.imag.fr/heusse/WirelessNet/Papers/2000Bianchi.pdf),
 [DOI](https://doi.org/10.1109/49.840210). For a 502 B PSDU, idle/success/collision
@@ -180,7 +180,7 @@ sudo python3 scripts/meshpay.py run radio-base
 
 Under sudo, the launcher runs Python tests as the invoking user so that their
 user-installed pytest remains available. Native installation and Mininet retain
-root privileges. `bash scripts/radio_exchange/run_approved.sh --check-only` runs
+root privileges. `python3 scripts/meshpay.py run radio-base --check-only` runs
 the test/build checks without installing or starting emulation.
 
 It checks Python/native tests, installs the current stack, uses a new UTC-stamped
@@ -215,7 +215,7 @@ Then use `python3 -m analysis.reporting.radio_slides --figures NEW_FIGURE_DIR`. 
 `/home/huydq/PHD2024-2027/Latex/Presentations/Second_Year_PHD_Report_Slides/wifi6_and_scheduling.tex`;
 the audit section is `radio_exchange_audit_r3.tex`. Pre-audit TeX/PDF copies are
 retained alongside it. Pending panels are under
-`figures/wifi6_slides/`, explicitly labeled unavailable.
+`results/figures/wifi6_slides/`, explicitly labeled unavailable.
 
 
 ## Diagnosing a completed mobile run

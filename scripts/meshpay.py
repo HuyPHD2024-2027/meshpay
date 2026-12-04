@@ -40,6 +40,8 @@ def main():
         sub=commands.add_parser(name);sub.add_argument('study',choices=sorted(choices));sub.add_argument('arguments',nargs=argparse.REMAINDER)
     publish=commands.add_parser('publish',help='Validate asset provenance and compile the selected publication')
     publish.add_argument('target',choices=['paper-2026','report-slides','wifi6-slides']);publish.add_argument('--check-only',action='store_true')
+    restore=commands.add_parser('restore-assets',help='Restore historical publication assets from Git with SHA-256 verification')
+    restore.add_argument('target',choices=['all','paper-2026','report-slides','wifi6-slides'],nargs='?',default='all')
     compact=commands.add_parser('compact-failed',help='Losslessly compress verified router logs from a failed run')
     compact.add_argument('run',type=Path)
     index=commands.add_parser('index',help='Index recorded runs without modifying raw evidence')
@@ -57,6 +59,9 @@ def main():
     if args.command=='publish':
         from analysis.reporting.publication import publish
         publish(args.target,compile_pdf=not args.check_only);return 0
+    if args.command=='restore-assets':
+        from analysis.reporting.publication import restore_assets
+        print(f'{restore_assets(args.target)} historical assets restored');return 0
     if args.command=='compact-failed':
         from experiments.common.storage import compact_failed_router_traces
         print(f'{compact_failed_router_traces(args.run)} bytes reclaimed');return 0

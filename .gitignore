@@ -40,7 +40,9 @@ logs/
 !/results/figures/paper_2026/
 !/results/figures/report_slides/
 !/results/figures/wifi6_slides/
-!/results/legacy_publication_assets/
+# Historical publication images are restored on demand, never tracked.
+/results/legacy_publication_assets/
+/results/figures/**/*.png
 # Preserve frozen legacy non-PNG publication inputs; do not generate new ones.
 /results/figures/**/*.pdf
 /results/figures/**/*.jpg

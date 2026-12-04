@@ -7,8 +7,7 @@ quorum-liveness paper, the second-year report deck, and the Wi-Fi 6 radio deck.
 - [Experiments](experiments/README.md): study definitions, commands and privileges.
 - [Radio model](radio/model.md): assumptions, timing definitions and accuracy gates.
 - [Reproducibility](reproducibility/README.md): publication manifests, run catalog and cleanup record.
-- [Historical documents](archive/): superseded notes; not current execution instructions.
-- [Reference PDFs](references/): research inputs, separate from measured evidence.
+- [Cleanup inventory](reproducibility/cleanup_inventory.md): recover historical notes and reference documents from Git when needed.
 
 Authoritative publication entries and asset checksums are in
 `experiments/studies/publications.json`. Absolute LaTeX paths are configured via
