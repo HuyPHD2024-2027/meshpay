@@ -1007,6 +1007,8 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
             "schema_version": 1, "enabled": True, "scenario_id": config.log_dir.name,
             "seed": config.seed, "trace_directory": str(config.log_dir / "traces"),
             "contact_layer": "transport", "physical_one_hop_verified": False,
+            "nominal_position_sampling_interval_s": 1.0,
+            "fair_sweep_enabled": os.environ.get("MESHPAY_DTN_FAIR_SWEEP", "0") == "1",
             "transport_payload_goodput_schema_version": 1,
             "protocol_hop_trace_schema_version": 1,
             "kernel_radio_enabled": False,
