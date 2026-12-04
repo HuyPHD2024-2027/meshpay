@@ -85,9 +85,9 @@ class MeshPayBenchmarkConfig:
     relay_targets: tuple[str, ...] | None = None
     static_topology: str = "line"
     propagation_exp: float = 3.2
-    max_bundles_per_exchange: int = 64
-    max_bytes_per_exchange: int = 1048576
-    continuous_contact: bool = True
+    max_bundles_per_exchange: int = 128
+    max_bytes_per_exchange: int = 262144
+    continuous_contact: bool = False
     legacy_vaccine_pruning: bool = False
     max_store_bundles: int = 0
     max_store_bytes: int = 0
