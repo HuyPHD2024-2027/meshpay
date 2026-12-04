@@ -123,6 +123,16 @@ class BundleStore:
             self._prune_expired_unlocked()
             return self._remove_version, sorted(set(bundle_ids).intersection(self._bundles))
 
+    def superseded_receipt(self, bundles: Iterable[Bundle]) -> list[str]:
+        """Trusted-only terminal rejection, separate from retained receipts."""
+        with self._lock:
+            if not self.legacy_vaccine_pruning:
+                return []
+            return sorted({b.bundle_id for b in bundles
+                           if self._payload_type(b) in {"transfer_order", "signed_transfer_order"}
+                           and self._order_id_for_bundle(b) in self._confirmed_order_ids
+                           and b.bundle_id not in self._bundles})
+
     def is_empty(self) -> bool:
         """Return True when the store has no non-expired bundles."""
         with self._lock:
