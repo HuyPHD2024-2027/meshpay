@@ -375,10 +375,10 @@ def parse_args() -> argparse.Namespace:
                         help="Log-normal path-loss exponent; default 3.2. Calibrate against observed one-hop transfers.")
     parser.add_argument("--max-bundles-per-exchange", type=int, default=dtn_config.DEFAULT_MAX_BUNDLES_PER_EXCHANGE)
     parser.add_argument("--max-bytes-per-exchange", type=int, default=dtn_config.DEFAULT_MAX_BYTES_PER_EXCHANGE)
-    parser.add_argument("--continuous-contact", action="store_true",
-                        help="Drain successive acknowledged batches over a persistent TCP session.")
-    parser.add_argument("--legacy-vaccine-pruning", action="store_true",
-                        help="Trusted no-attack diagnostic only: prune by unverified confirmation metadata.")
+    parser.add_argument("--continuous-contact", action=argparse.BooleanOptionalAction, default=True,
+                        help="Drain successive acknowledged batches over a persistent TCP session (default: enabled).")
+    parser.add_argument("--legacy-vaccine-pruning", action=argparse.BooleanOptionalAction, default=None,
+                        help="Prune by unverified confirmation metadata (default: enabled only for trusted no-attack benchmarks).")
     parser.add_argument("--max-store-bundles", type=int, default=0)
     parser.add_argument("--max-store-bytes", type=int, default=0)
     parser.add_argument(
@@ -479,8 +479,12 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         propagation_exp=args.propagation_exp,
         max_bundles_per_exchange=args.max_bundles_per_exchange,
         max_bytes_per_exchange=args.max_bytes_per_exchange,
-        continuous_contact=getattr(args, "continuous_contact", False),
-        legacy_vaccine_pruning=getattr(args, "legacy_vaccine_pruning", False),
+        continuous_contact=getattr(args, "continuous_contact", True),
+        legacy_vaccine_pruning=(
+            args.attack == "none" and not args.byzantine_config
+            if getattr(args, "legacy_vaccine_pruning", None) is None
+            else args.legacy_vaccine_pruning
+        ),
         max_store_bundles=args.max_store_bundles,
         max_store_bytes=args.max_store_bytes,
         mobility_profile=args.mobility_profile,
