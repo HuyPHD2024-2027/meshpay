@@ -375,6 +375,8 @@ def parse_args() -> argparse.Namespace:
                         help="Log-normal path-loss exponent; default 3.2. Calibrate against observed one-hop transfers.")
     parser.add_argument("--max-bundles-per-exchange", type=int, default=dtn_config.DEFAULT_MAX_BUNDLES_PER_EXCHANGE)
     parser.add_argument("--max-bytes-per-exchange", type=int, default=dtn_config.DEFAULT_MAX_BYTES_PER_EXCHANGE)
+    parser.add_argument("--continuous-contact", action="store_true",
+                        help="Drain successive acknowledged batches over a persistent TCP session.")
     parser.add_argument("--legacy-vaccine-pruning", action="store_true",
                         help="Trusted no-attack diagnostic only: prune by unverified confirmation metadata.")
     parser.add_argument("--max-store-bundles", type=int, default=0)
@@ -477,6 +479,7 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         propagation_exp=args.propagation_exp,
         max_bundles_per_exchange=args.max_bundles_per_exchange,
         max_bytes_per_exchange=args.max_bytes_per_exchange,
+        continuous_contact=getattr(args, "continuous_contact", False),
         legacy_vaccine_pruning=getattr(args, "legacy_vaccine_pruning", False),
         max_store_bundles=args.max_store_bundles,
         max_store_bytes=args.max_store_bytes,
@@ -1079,6 +1082,9 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
     stats_collector = None
 
     previous_env = _set_lightweight_dtn_metric_env()
+    continuous_env = "MESHPAY_DTN_CONTINUOUS_CONTACT"
+    previous_env[continuous_env] = os.environ.get(continuous_env)
+    os.environ[continuous_env] = "1" if config.continuous_contact else "0"
     vaccine_env = "MESHPAY_DTN_LEGACY_VACCINE_PRUNING"
     previous_env[vaccine_env] = os.environ.get(vaccine_env)
     os.environ[vaccine_env] = "1" if config.legacy_vaccine_pruning else "0"
