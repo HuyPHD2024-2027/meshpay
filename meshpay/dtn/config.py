@@ -11,25 +11,23 @@ from dataclasses import dataclass
 # The current wire protocol sends one bundle_batch per side,
 # so this value also bounds one application-level TCP message.
 # Raise carefully only after verifying there are no socket timeouts.
-DEFAULT_MAX_BUNDLES_PER_EXCHANGE: int = 64
+DEFAULT_MAX_BUNDLES_PER_EXCHANGE: int = 32
 
 # Approximate per-direction wire-size budget for one exchange cycle.  The
 # router always permits the first bundle so a single large logical batch can
 # still make progress, while this cap prevents multiple large bundles from
 # monopolising a contact.
-DEFAULT_MAX_BYTES_PER_EXCHANGE: int = 1024 * 1024
+DEFAULT_MAX_BYTES_PER_EXCHANGE: int = 256 * 1024
 
-# Maximum number of bundle IDs advertised in one incremental peer-inventory
-# summary.  Repeated exchanges advertise the remaining IDs.
+# Legacy incremental-summary limit; exact inventory mode does not apply it.
 DEFAULT_MAX_SUMMARY_IDS: int = 1024
 
 # Bound concurrently serviced inbound TCP exchanges independently from the
 # outbound exchange limit.
 DEFAULT_MAX_INBOUND_EXCHANGES: int = 8
 
-# Default bundle time-to-live (seconds). 120 s ensures bundles survive even
-# the longest benchmark/demo run without expiring mid-flight.
-DEFAULT_BUNDLE_TTL: float = 120.0
+# Default TTL for standalone bundle injection. Payment runtime has its own TTL.
+DEFAULT_BUNDLE_TTL: float = 300.0
 
 # ---------------------------------------------------------------------------
 # Network ports
@@ -42,27 +40,27 @@ DEFAULT_EXCHANGE_PORT: int = 46666
 # Discovery timing
 # ---------------------------------------------------------------------------
 
-DEFAULT_DISCOVERY_INTERVAL: float = 2.0
+DEFAULT_DISCOVERY_INTERVAL: float = 1.0
 
 # ---------------------------------------------------------------------------
 # Exchange cooldowns
 # ---------------------------------------------------------------------------
 
-DEFAULT_SUCCESS_COOLDOWN: float = 0.5
-DEFAULT_EMPTY_SYNC_COOLDOWN: float = 3.0
+DEFAULT_SUCCESS_COOLDOWN: float = 0.1
+DEFAULT_EMPTY_SYNC_COOLDOWN: float = 2.0
 
 # ---------------------------------------------------------------------------
 # TCP timeouts
 # ---------------------------------------------------------------------------
 
-DEFAULT_CONNECT_TIMEOUT: float = 3.0
-DEFAULT_SOCKET_TIMEOUT: float = 5.0
+DEFAULT_CONNECT_TIMEOUT: float = 1.0
+DEFAULT_SOCKET_TIMEOUT: float = 3.0
 
 # ---------------------------------------------------------------------------
 # Backoff / concurrency
 # ---------------------------------------------------------------------------
 
-DEFAULT_MAX_BACKOFF: float = 20.0
+DEFAULT_MAX_BACKOFF: float = 5.0
 
 # Keep moderate: Mininet-WiFi + Python daemons can become CPU/GIL-bound if each
 # node opens too many simultaneous contacts.
@@ -94,8 +92,9 @@ def effective_timeouts(medium: str, connect: float, socket: float, backoff: floa
 # Named transport profiles
 # ---------------------------------------------------------------------------
 #
-# A profile is the single recorded source of router timing/concurrency for a
-# benchmark run.  ``legacy`` reproduces every pre-existing run exactly.
+# Historical named timing profiles retain their original numerical values.
+# The current benchmark runtime uses the module defaults directly; a named
+# profile alone does not select a runtime mode or enable continuous contacts.
 # ``bounded_v1`` was introduced after the scale28 (20 clients + 8 authorities)
 # bootstrap collapsed under control-plane load: ~80k unicast discovery probes,
 # forced exchanges on every discovery reply and 15 s timeouts holding the three
@@ -125,13 +124,23 @@ class TransportProfile:
 TRANSPORT_PROFILES: dict[str, TransportProfile] = {
     "legacy": TransportProfile(
         name="legacy",
-        discovery_interval=DEFAULT_DISCOVERY_INTERVAL,
-        connect_timeout=DEFAULT_CONNECT_TIMEOUT,
-        socket_timeout=DEFAULT_SOCKET_TIMEOUT,
-        max_backoff=DEFAULT_MAX_BACKOFF,
+        discovery_interval=2.0,
+        connect_timeout=3.0,
+        socket_timeout=5.0,
+        max_backoff=20.0,
         max_parallel_exchanges=DEFAULT_MAX_PARALLEL_EXCHANGES,
         exchange_policy="legacy",
         discovery_unicast_per_round=None,
+    ),
+    "contact_driven_v1": TransportProfile(
+        name="contact_driven_v1",
+        discovery_interval=1.0,
+        connect_timeout=1.0,
+        socket_timeout=3.0,
+        max_backoff=5.0,
+        max_parallel_exchanges=4,
+        exchange_policy="bounded",
+        discovery_unicast_per_round=3,
     ),
     "bounded_v1": TransportProfile(
         name="bounded_v1",

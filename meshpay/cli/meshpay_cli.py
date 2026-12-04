@@ -405,6 +405,8 @@ class MeshPayRuntime:
             "MESHPAY_RADIO_SIDECAR_DIR": os.environ.get("MESHPAY_RADIO_SIDECAR_DIR"),
             "MESHPAY_PERSIST_BUNDLES": os.environ.get("MESHPAY_PERSIST_BUNDLES", "0"),
             "MESHPAY_SKIP_DELIVERY_RECEIPTS": os.environ.get("MESHPAY_SKIP_DELIVERY_RECEIPTS", "1"),
+            "MESHPAY_DTN_CONTINUOUS_CONTACT": os.environ.get("MESHPAY_DTN_CONTINUOUS_CONTACT", "0"),
+            "MESHPAY_DTN_LEGACY_VACCINE_PRUNING": os.environ.get("MESHPAY_DTN_LEGACY_VACCINE_PRUNING", "0"),
             "MESHPAY_DTN_EVENT_LOG": os.environ.get("MESHPAY_DTN_EVENT_LOG", "0"),
             "MESHPAY_DTN_DELIVERED_LOG": os.environ.get("MESHPAY_DTN_DELIVERED_LOG", "0"),
             "MESHPAY_DTN_EVENT_FILTER": os.environ.get("MESHPAY_DTN_EVENT_FILTER", "metrics"),

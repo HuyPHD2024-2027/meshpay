@@ -1,5 +1,6 @@
 """Regression tests for the existing Python DTN, not a DTN7 integration."""
 import tempfile
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 from meshpay.dtn.bundle import Bundle
@@ -59,6 +60,26 @@ class ReferenceSemanticsTest(unittest.TestCase):
         store.save(request)
         store.save(confirmation)
         self.assertEqual(store.ids(), {request.bundle_id, confirmation.bundle_id})
+
+    def test_opt_in_vaccine_prunes_and_rejects_reinsertion(self):
+        with patch.dict("os.environ", {"MESHPAY_DTN_LEGACY_VACCINE_PRUNING": "1"}):
+            store = BundleStore(self.root)
+        request = Bundle.create("a", "c", {"type": "transfer_order", "data": {"order_id": "1"}})
+        vote = Bundle.create("c", "a", {"type": "signed_transfer_order", "data": {"order_id": "1"}})
+        unrelated = Bundle.create("a", "c", {"type": "transfer_order", "data": {"order_id": "2"}})
+        confirmation = Bundle.create("a", "c", {"type": "confirmation_order", "data": {"order_id": "1"}})
+        for bundle in (request, vote, unrelated):
+            self.assertTrue(store.save(bundle))
+        generation = store.remove_version
+        self.assertTrue(store.save(confirmation))
+        self.assertEqual(store.ids(), {confirmation.bundle_id, unrelated.bundle_id})
+        self.assertEqual(store.remove_version, generation + 2)
+        self.assertFalse(store.save(request))
+        self.assertFalse(store.save(vote))
+        self.assertEqual(store.diagnostics["confirmation_prunes"], 2)
+        self.assertEqual(store.diagnostics["superseded_drops"], 2)
+        _, retained = store.retained_receipt([request.bundle_id, confirmation.bundle_id])
+        self.assertEqual(retained, [confirmation.bundle_id])
 
     def test_final_destination_not_relayed(self):
         r = EpidemicRouter("b", self.root)
