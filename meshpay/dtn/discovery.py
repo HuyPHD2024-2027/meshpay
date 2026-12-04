@@ -432,6 +432,9 @@ class ContactDiscoveryMixin:
                         probe_targets.append(all_static[(self._adhoc_probe_cursor + i) % len(all_static)])
                     self._adhoc_probe_cursor = (self._adhoc_probe_cursor + window) % len(all_static)
                 self._send_adhoc_beacon(send_sock, list(dict.fromkeys(probe_targets)))
+                # Optional fair periodic sweep: do not depend solely on beacon arrival order.
+                if os.environ.get("MESHPAY_DTN_FAIR_SWEEP", "0") == "1":
+                    self._push_new_bundle_to_peers(self._fresh_adhoc_peers(now))
                 next_discovery = now + self.discovery_interval + random.uniform(0.0, self.discovery_interval * 0.25)
 
             # Check for new bundles BEFORE blocking on recvfrom so the push
