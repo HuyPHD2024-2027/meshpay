@@ -158,6 +158,7 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
         self._router_epoch = uuid.uuid4().hex
         self._peer_epochs: Dict[str, str] = {}
         self._peer_known_ids: Dict[str, Set[str]] = {}
+        self._peer_superseded_ids: Dict[str, Set[str]] = {}
         self._peer_inventory_versions: Dict[str, int] = {}
         self._history_local_remove_version = 0
 
@@ -426,6 +427,8 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
             if (self._peer_epochs.get(peer_node) == epoch and isinstance(version, int)
                     and isinstance(old_version, int) and version < old_version):
                 return set(self._peer_known_ids.get(peer_node, ()))
+            if self._peer_epochs.get(peer_node) != epoch:
+                self._peer_superseded_ids.pop(peer_node, None)
             if (self._peer_epochs.get(peer_node) != epoch
                     or old_version != version or version is None):
                 self._peer_epochs[peer_node] = epoch
@@ -442,8 +445,10 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
                 local_ids = self.store.ids()
                 for cached in self._peer_known_ids.values():
                     cached.intersection_update(local_ids)
+                for cached in self._peer_superseded_ids.values():
+                    cached.intersection_update(local_ids)
                 self._history_local_remove_version = local_generation
-            return set(known)
+            return set(known) | self._peer_superseded_ids.get(peer_node, set())
 
     def _remember_peer_has(self, peer_node: str, bundle_ids, receipt: dict | None = None) -> None:
         with self._inventory_mu:
@@ -458,9 +463,32 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
                 str(bundle_id) for bundle_id in bundle_ids if bundle_id
             )
 
+    def _remember_peer_superseded(self, peer_node: str, sent_ids: set[str], receipt: dict | None) -> None:
+        # Never treat a remote terminal rejection as custody or delete locally.
+        # This optimization is confined to the historical trusted-only mode.
+        if not self.store.legacy_vaccine_pruning or not isinstance(receipt, dict):
+            return
+        ids = receipt.get("superseded_ids", [])
+        if not isinstance(ids, list):
+            return
+        with self._inventory_mu:
+            if receipt.get("epoch") != self._peer_epochs.get(peer_node):
+                return
+            self._peer_superseded_ids.setdefault(peer_node, set()).update(
+                sent_ids.intersection(str(bid) for bid in ids))
+
     def _retained_batch_receipt(self, batch_data: dict) -> tuple[list[str], dict]:
         version, ids = self.store.retained_receipt(self._batch_bundle_ids(batch_data))
-        return ids, {"epoch": self._router_epoch, "inventory_version": version}
+        receipt = {"epoch": self._router_epoch, "inventory_version": version}
+        if self.store.legacy_vaccine_pruning:
+            bundles = []
+            for raw in batch_data.get("bundles", []):
+                try:
+                    bundles.append(Bundle.from_dict(raw))
+                except Exception:
+                    continue
+            receipt["superseded_ids"] = self.store.superseded_receipt(bundles)
+        return ids, receipt
 
     @staticmethod
     def _batch_bundle_ids(batch_data: dict) -> List[str]:
