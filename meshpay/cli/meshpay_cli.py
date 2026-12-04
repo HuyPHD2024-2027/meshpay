@@ -722,6 +722,7 @@ class MeshPayRuntime:
                         "amount": order.amount,
                         "order_id": str(order.order_id),
                         "sequence_number": order.sequence_number,
+                        "epoch": order.epoch,
                     }
                 )
 
@@ -1295,6 +1296,14 @@ class MeshPayRuntime:
         if bundle_latency_ms is not None:
             delivery_event["bundle_latency_ms"] = bundle_latency_ms
 
+        if isinstance(obj, SignedTransferOrder):
+            delivery_event["authority"] = str(obj.authority_vote.authority)
+            delivery_event["epoch"] = obj.authority_vote.epoch
+        elif isinstance(obj, TransferOrder):
+            delivery_event["epoch"] = obj.epoch
+            delivery_event["is_authority"] = any(a.name == node.name for a in self.authorities)
+        elif isinstance(obj, ConfirmationOrder):
+            delivery_event["epoch"] = obj.quorum_epoch
         self.record_event(delivery_event)
 
         phase = self.current_byzantine_phase(
@@ -1330,6 +1339,10 @@ class MeshPayRuntime:
             decision_lookup = getattr(node, "transfer_decision_for", None)
             action = payload.get("_meshpay_byzantine_action")
             decision = decision_lookup(order_id) if callable(decision_lookup) else None
+            if decision is not None:
+                self.record_event({"event": "authority_transfer_decision",
+                    "order_id": order_id, "authority": node.name, "epoch": obj.epoch,
+                    "accepted": bool(decision.get("accepted")), "reason": decision.get("reason", "unknown")})
             if isinstance(action, dict) and decision is not None:
                 accepted = bool(decision.get("accepted"))
                 self.record_event(
@@ -1361,6 +1374,12 @@ class MeshPayRuntime:
                 decision_lookup(order_id, str(vote.authority))
                 if callable(decision_lookup) else None
             )
+            if decision is not None:
+                self.record_event({"event": "collector_vote_decision", "node": node.name,
+                    "order_id": order_id, "authority": str(vote.authority), "epoch": vote.epoch,
+                    "weight_units": vote.weight_units, "accepted": bool(decision.get("accepted")),
+                    "reason": decision.get("reason", "unknown"),
+                    "decision_snapshot_is_atomic": False})
             if isinstance(action, dict) and decision is not None:
                 accepted = bool(decision.get("accepted"))
                 self.record_event({
@@ -1443,6 +1462,8 @@ class MeshPayRuntime:
                 {
                     "event": "authority_signed_transfer",
                     "authority": src_node.name,
+                    "epoch": obj.authority_vote.epoch,
+                    "weight_units": obj.authority_vote.weight_units,
                     "sender": order.sender,
                     "recipient": order.recipient,
                     "amount": order.amount,
