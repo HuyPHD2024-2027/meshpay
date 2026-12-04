@@ -1,0 +1,3 @@
+case_id,scenario,n_seeds,offered_tx,certified_tx,certified_deadline_60s_tx,certified_run_end_tx,cert_rate_pct,mac_tx_frames,mac_retries,mac_drops,mac_stats_available,net_packets,net_drops,dtn_exch_failed,dtn_buffer_drops,dtn_ttl_dup_drops,dtn_honest_drops,dtn_byz_suppress
+t_dens_24c_8a_r050,"High Load ($300$\,tx/60s)",1,300,185,152,185,61.7,676770,61172,4702,True,1432552,0,403,118682,293675,412357,0
+t_dens_40c_16a_r020,"Dense Scale ($56$\,n, $120$\,tx)",1,120,17,14,17,14.2,344462,70853,5986,True,818636,0,732,4718,76857,81575,0

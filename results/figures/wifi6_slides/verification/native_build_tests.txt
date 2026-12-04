@@ -1,0 +1,125 @@
+patching file wmediumd/per.c
+make: Entering directory '/tmp/meshpay-radio-native-t4btpa1i/source/wmediumd'
+cc -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O2 -DCONFIG_LIBNL30 -I/usr/include/libnl3  -DVERSION_STR="\"0.5\""   -c -o wmediumd.o wmediumd.c
+cc -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O2 -DCONFIG_LIBNL30 -I/usr/include/libnl3  -DVERSION_STR="\"0.5\""   -c -o wserver.o wserver.c
+In file included from wmediumd.c:426:
+wmediumd_radio_v2.inc: In function ‘native_radio_enqueue’:
+wmediumd_radio_v2.inc:208:40: warning: operand of ‘?:’ changes signedness from ‘int’ to ‘size_t’ {aka ‘long unsigned int’} due to unsignedness of other operand [-Wsign-compare]
+  208 |     j->bytes=j->fixed_rf?f->data_len+4:radio_psdu_member(f->data_len);
+      |                                        ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+wmediumd.c: In function ‘timer_cb’:
+wmediumd.c:1502:9: warning: ignoring return value of ‘read’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+ 1502 |         read(fd, &u, sizeof(u));
+      |         ^~~~~~~~~~~~~~~~~~~~~~~
+cc -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O2 -DCONFIG_LIBNL30 -I/usr/include/libnl3  -DVERSION_STR="\"0.5\""   -c -o config.o config.c
+cc -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O2 -DCONFIG_LIBNL30 -I/usr/include/libnl3  -DVERSION_STR="\"0.5\""   -c -o per.o per.c
+per.c:150:15: warning: ‘rate_len_SGI_40’ defined but not used [-Wunused-variable]
+  150 | static size_t rate_len_SGI_40 = ARRAY_SIZE(rateset_SGI_40);
+      |               ^~~~~~~~~~~~~~~
+per.c:126:15: warning: ‘rate_len_GI_40’ defined but not used [-Wunused-variable]
+  126 | static size_t rate_len_GI_40 = ARRAY_SIZE(rateset_GI_40);
+      |               ^~~~~~~~~~~~~~
+per.c:102:15: warning: ‘rate_len_SGI_20’ defined but not used [-Wunused-variable]
+  102 | static size_t rate_len_SGI_20 = ARRAY_SIZE(rateset_SGI_20);
+      |               ^~~~~~~~~~~~~~~
+per.c:78:15: warning: ‘rate_len_GI_20’ defined but not used [-Wunused-variable]
+   78 | static size_t rate_len_GI_20 = ARRAY_SIZE(rateset_GI_20);
+      |               ^~~~~~~~~~~~~~
+cc -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O2 -DCONFIG_LIBNL30 -I/usr/include/libnl3  -DVERSION_STR="\"0.5\""   -c -o wmediumd_dynamic.o wmediumd_dynamic.c
+cc -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O2 -DCONFIG_LIBNL30 -I/usr/include/libnl3  -DVERSION_STR="\"0.5\""   -c -o wserver_messages.o wserver_messages.c
+cc -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O2 -DCONFIG_LIBNL30 -I/usr/include/libnl3  -DVERSION_STR="\"0.5\""   -c -o wserver_messages_network.o wserver_messages_network.c
+wserver_messages_network.c: In function ‘hton_snr_update_request’:
+wserver_messages_network.c:88:19: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+   88 |     htoni_wrapper(&elem->snr);
+      |                   ^~~~~~~~~~
+wserver_messages_network.c: In function ‘hton_position_update_request’:
+wserver_messages_network.c:98:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+   98 |     htoni_wrapper((int32_t*)&elem->posX);
+      |                             ^~~~~~~~~~~
+wserver_messages_network.c:99:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+   99 |     htoni_wrapper((int32_t*)&elem->posY);
+      |                             ^~~~~~~~~~~
+wserver_messages_network.c:100:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  100 |     htoni_wrapper((int32_t*)&elem->posZ);
+      |                             ^~~~~~~~~~~
+wserver_messages_network.c: In function ‘hton_txpower_update_request’:
+wserver_messages_network.c:110:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  110 |     htoni_wrapper((int32_t*)&elem->txpower_);
+      |                             ^~~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘hton_gaussian_random_update_request’:
+wserver_messages_network.c:120:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  120 |     htoni_wrapper((int32_t*)&elem->gaussian_random_);
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘hton_gain_update_request’:
+wserver_messages_network.c:130:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  130 |     htoni_wrapper((int32_t*)&elem->gain_);
+      |                             ^~~~~~~~~~~~
+wserver_messages_network.c: In function ‘hton_errprob_update_request’:
+wserver_messages_network.c:140:19: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  140 |     htonu_wrapper(&elem->errprob);
+      |                   ^~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘hton_specprob_update_request’:
+wserver_messages_network.c:151:23: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  151 |         htonu_wrapper(&elem->errprob[i]);
+      |                       ^~~~~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘hton_station_del_by_id_request’:
+wserver_messages_network.c:170:19: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  170 |     htoni_wrapper(&elem->id);
+      |                   ^~~~~~~~~
+wserver_messages_network.c: In function ‘hton_station_add_response’:
+wserver_messages_network.c:185:19: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  185 |     htoni_wrapper(&elem->created_id);
+      |                   ^~~~~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘hton_medium_update_request’:
+wserver_messages_network.c:190:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  190 |     htoni_wrapper((int32_t*)&elem->medium_id_);
+      |                             ^~~~~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘ntoh_snr_update_request’:
+wserver_messages_network.c:204:19: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  204 |     ntohi_wrapper(&elem->snr);
+      |                   ^~~~~~~~~~
+wserver_messages_network.c: In function ‘ntoh_position_update_request’:
+wserver_messages_network.c:214:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  214 |     ntohi_wrapper((int32_t*)&elem->posX);
+      |                             ^~~~~~~~~~~
+wserver_messages_network.c:215:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  215 |     ntohi_wrapper((int32_t*)&elem->posY);
+      |                             ^~~~~~~~~~~
+wserver_messages_network.c:216:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  216 |     ntohi_wrapper((int32_t*)&elem->posZ);
+      |                             ^~~~~~~~~~~
+wserver_messages_network.c: In function ‘ntoh_txpower_update_request’:
+wserver_messages_network.c:226:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  226 |     ntohi_wrapper((int32_t*)&elem->txpower_);
+      |                             ^~~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘ntoh_gaussian_random_update_request’:
+wserver_messages_network.c:236:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  236 |     ntohi_wrapper((int32_t*)&elem->gaussian_random_);
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘ntoh_gain_update_request’:
+wserver_messages_network.c:246:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  246 |     ntohi_wrapper((int32_t*)&elem->gain_);
+      |                             ^~~~~~~~~~~~
+wserver_messages_network.c: In function ‘ntoh_errprob_update_request’:
+wserver_messages_network.c:256:19: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  256 |     ntohu_wrapper(&elem->errprob);
+      |                   ^~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘ntoh_specprob_update_request’:
+wserver_messages_network.c:267:23: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  267 |         ntohu_wrapper(&elem->errprob[i]);
+      |                       ^~~~~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘ntoh_station_del_by_id_request’:
+wserver_messages_network.c:286:19: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  286 |     ntohi_wrapper(&elem->id);
+      |                   ^~~~~~~~~
+wserver_messages_network.c: In function ‘ntoh_station_add_response’:
+wserver_messages_network.c:301:19: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  301 |     ntohi_wrapper(&elem->created_id);
+      |                   ^~~~~~~~~~~~~~~~~
+wserver_messages_network.c: In function ‘ntoh_medium_update_request’:
+wserver_messages_network.c:306:29: warning: taking address of packed member of ‘struct <anonymous>’ may result in an unaligned pointer value [-Waddress-of-packed-member]
+  306 |     ntohi_wrapper((int32_t*)&elem->medium_id_);
+      |                             ^~~~~~~~~~~~~~~~~
+cc -o wmediumd wmediumd.o wserver.o config.o per.o wmediumd_dynamic.o wserver_messages.o wserver_messages_network.o -levent -lm -lz -lnl-genl-3 -lnl-3  -lconfig -lpthread 
+make: Leaving directory '/tmp/meshpay-radio-native-t4btpa1i/source/wmediumd'
+Native build, TCP ranges, retransmissions, ACK and protected-frame exclusion: PASS

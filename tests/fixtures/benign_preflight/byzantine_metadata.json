@@ -1,0 +1,70 @@
+{
+  "authorities": {
+    "actors": {},
+    "byzantine": [],
+    "byzantine_weight_fraction": 0.0,
+    "byzantine_weight_units": 0,
+    "committee_digest": "4d7d1c8c299b40111940684de11fe6d9ed90622610b2db3d1e42f60a2b5d9b62",
+    "count": 0,
+    "epoch": 0,
+    "fraction": 0.0,
+    "honest": [
+      "auth1",
+      "auth2",
+      "auth3",
+      "auth4"
+    ],
+    "population": 4,
+    "profile": {
+      "activation": "always",
+      "behavior": "honest",
+      "delay_seconds": 0.0,
+      "parameters": {},
+      "probability": 1.0,
+      "rate_per_second": 0.0,
+      "role": "authority"
+    },
+    "requested": {
+      "mode": "fraction",
+      "value": 0.0
+    },
+    "total_weight_units": 1000000,
+    "weights": {
+      "auth1": 250000,
+      "auth2": 250000,
+      "auth3": 250000,
+      "auth4": 250000
+    }
+  },
+  "behavior_implementation": {
+    "authorities": "implemented",
+    "users": "implemented"
+  },
+  "schema_version": 1,
+  "seed": 20,
+  "source_config": null,
+  "users": {
+    "actors": {},
+    "byzantine": [],
+    "count": 0,
+    "fraction": 0.0,
+    "honest": [
+      "sta1",
+      "sta2"
+    ],
+    "population": 2,
+    "profile": {
+      "activation": "always",
+      "behavior": "honest",
+      "delay_seconds": 0.0,
+      "parameters": {},
+      "probability": 1.0,
+      "rate_per_second": 0.0,
+      "role": "user"
+    },
+    "requested": {
+      "mode": "fraction",
+      "value": 0.0
+    }
+  }
+}
