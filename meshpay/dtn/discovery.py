@@ -184,7 +184,9 @@ class ContactDiscoveryMixin:
     ) -> None:
         """Verify unicast reachability before launching a blocking TCP connect()."""
         now_mono = time.monotonic()
-        if now_mono - self._adhoc_last_unicast_probe_at.get(peer_node, 0.0) < 0.5:
+        # One outstanding reachability attempt per peer/discovery interval.
+        if now_mono - self._adhoc_last_unicast_probe_at.get(peer_node, 0.0) < max(0.5, self.discovery_interval):
+            self.record_event({"event": "unicast_probe_rate_limited", "peer": peer_node})
             return
         self._adhoc_last_unicast_probe_at[peer_node] = now_mono
         nonce = str(uuid.uuid4())
