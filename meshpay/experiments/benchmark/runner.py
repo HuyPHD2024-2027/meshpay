@@ -375,6 +375,8 @@ def parse_args() -> argparse.Namespace:
                         help="Log-normal path-loss exponent; default 3.2. Calibrate against observed one-hop transfers.")
     parser.add_argument("--max-bundles-per-exchange", type=int, default=dtn_config.DEFAULT_MAX_BUNDLES_PER_EXCHANGE)
     parser.add_argument("--max-bytes-per-exchange", type=int, default=dtn_config.DEFAULT_MAX_BYTES_PER_EXCHANGE)
+    parser.add_argument("--legacy-vaccine-pruning", action="store_true",
+                        help="Trusted no-attack diagnostic only: prune by unverified confirmation metadata.")
     parser.add_argument("--max-store-bundles", type=int, default=0)
     parser.add_argument("--max-store-bytes", type=int, default=0)
     parser.add_argument(
@@ -475,6 +477,7 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         propagation_exp=args.propagation_exp,
         max_bundles_per_exchange=args.max_bundles_per_exchange,
         max_bytes_per_exchange=args.max_bytes_per_exchange,
+        legacy_vaccine_pruning=getattr(args, "legacy_vaccine_pruning", False),
         max_store_bundles=args.max_store_bundles,
         max_store_bytes=args.max_store_bytes,
         mobility_profile=args.mobility_profile,
@@ -987,6 +990,8 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
     router_file = router_file_for(config.routing)
     prepare_log_dir(config)
     byzantine_metadata = resolve_byzantine_metadata(config)
+    if config.legacy_vaccine_pruning and (config.attack != "none" or config.byzantine_config is not None):
+        raise ValueError("Legacy vaccine pruning is restricted to trusted no-attack benchmarks")
     attack_target_plan = resolve_attack_target_plan(config, byzantine_metadata)
     write_metadata(config, byzantine_metadata, attack_target_plan)
     if trace_enabled:
@@ -1074,6 +1079,9 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
     stats_collector = None
 
     previous_env = _set_lightweight_dtn_metric_env()
+    vaccine_env = "MESHPAY_DTN_LEGACY_VACCINE_PRUNING"
+    previous_env[vaccine_env] = os.environ.get(vaccine_env)
+    os.environ[vaccine_env] = "1" if config.legacy_vaccine_pruning else "0"
 
     try:
         runtime.start()
