@@ -238,7 +238,8 @@ class TCPExchangeMixin:
 
                 peer_node = str(request["node"])
                 peer_ids = self._observe_peer_inventory(peer_node, request)
-                self.observe_peer_summary(peer_node, request)
+                if not request.get("contact_continuation"):
+                    self.observe_peer_summary(peer_node, request)
 
                 local_bundles, local_ids = self.store.snapshot()
                 local_bundles = self._relay_visible_bundles(local_bundles, peer_node)
@@ -411,7 +412,7 @@ class TCPExchangeMixin:
         peer_port: int,
         force: bool = False,
     ) -> None:
-        """Attempt one pipelined TCP receipt-history bundle exchange.
+        """Drain productive bounded exchanges on a persistent TCP contact when enabled.
 
         Protocol:
             client → opening_summary
@@ -451,113 +452,131 @@ class TCPExchangeMixin:
                                    "peer": peer_node, "started_ns": radio_started_ns})
             t_conn_start = time.perf_counter()
             conn, reader, writer = self._peer_session(peer_node, peer_ip, peer_port)
-            t_ex_start = time.perf_counter()
-            connect_ms = (t_ex_start - t_conn_start) * 1000.0
-            sent_bytes = received_bytes = 0
+            continuous = os.environ.get("MESHPAY_DTN_CONTINUOUS_CONTACT", "0") == "1"
+            contact_started = time.monotonic()
+            round_index = 0
+            total_sent = total_received = 0
+            # A cooperative time slice releases the outbound slot to other
+            # peers; the persistent TCP session remains reusable.
+            while self.running:
+                sent_count = received_count = 0
+                t_ex_start = time.perf_counter()
+                connect_ms = (t_ex_start - t_conn_start) * 1000.0 if round_index == 0 else 0.0
+                sent_bytes = received_bytes = 0
 
-            # 1. Snapshot for our id list (used in the opening summary).
-            local_bundles, local_ids = self.store.snapshot()
+                # 1. Snapshot for our id list (used in the opening summary).
+                local_bundles, local_ids = self.store.snapshot()
 
-            # 2. Send opening summary immediately (don't wait for server reply).
-            phase = "sv_send"
-            t_p0 = time.perf_counter()
-            sent_bytes += self._send(
-                writer,
-                self._summary_message(peer_node, local_bundles, local_ids),
-            )
-            writer.flush()
-            t_p1 = time.perf_counter()
+                # 2. Send opening summary immediately (don't wait for server reply).
+                phase = "sv_send"
+                t_p0 = time.perf_counter()
+                sent_bytes += self._send(
+                    writer,
+                    {**self._summary_message(peer_node, local_bundles, local_ids),
+                     **({"contact_continuation": True} if round_index else {})},
+                )
+                writer.flush()
+                t_p1 = time.perf_counter()
 
-            # 3. Receive server opening summary.
-            phase = "sv_recv"
-            response, n = self._recv(reader)
-            t_p2 = time.perf_counter()
-            received_bytes += n
-            if not response:
-                raise ConnectionError("peer closed persistent exchange session")
+                # 3. Receive server opening summary.
+                phase = "sv_recv"
+                response, n = self._recv(reader)
+                t_p2 = time.perf_counter()
+                received_bytes += n
+                if not response:
+                    raise ConnectionError("peer closed persistent exchange session")
 
-            peer_ids = self._observe_peer_inventory(peer_node, response)
-            self.observe_peer_summary(peer_node, response)
+                peer_ids = self._observe_peer_inventory(peer_node, response)
+                if round_index == 0:
+                    self.observe_peer_summary(peer_node, response)
 
-            # 4. Receive server bundle batch.
-            phase = "batch_recv"
-            batch_data, n = self._recv(reader)
-            t_p3 = time.perf_counter()
-            received_bytes += n
-            received_count = self._process_incoming_batch(batch_data, peer_node)
-            # Do not echo a just-received bundle back to the same sender.
-            peer_ids.update(self._batch_bundle_ids(batch_data))
+                # 4. Receive server bundle batch.
+                phase = "batch_recv"
+                batch_data, n = self._recv(reader)
+                t_p3 = time.perf_counter()
+                received_bytes += n
+                received_count = self._process_incoming_batch(batch_data, peer_node)
+                # Do not echo a just-received bundle back to the same sender.
+                peer_ids.update(self._batch_bundle_ids(batch_data))
 
-            # 5. Select bundles WITHOUT local_snapshot so the store is rescanned
-            #    and bundles received in step 4 are visible for forwarding here.
-            local_bundles, _ = self.store.snapshot()
-            bundles_for_peer = self._bounded_bundles(
-                self.select_bundles_for_peer(peer_ids, peer_node,
-                    local_snapshot=self._relay_visible_bundles(local_bundles, peer_node))
-            )
-            outgoing_batch = self._bundles_to_batch(bundles_for_peer, peer_node)
-            outgoing_batch["ack_ids"], outgoing_batch["ack_inventory"] = self._retained_batch_receipt(batch_data)
-            if self.trace is not None:
-                outgoing_batch["observation_ack_exchange_id"] = batch_data.get("observation_exchange_id")
-            t_p4_start = time.perf_counter()
-            phase = "batch_send"
-            sent_bytes += self._send(writer, outgoing_batch)
-            writer.flush()
-            t_p4 = time.perf_counter()
+                # 5. Select bundles WITHOUT local_snapshot so the store is rescanned
+                #    and bundles received in step 4 are visible for forwarding here.
+                local_bundles, _ = self.store.snapshot()
+                bundles_for_peer = self._bounded_bundles(
+                    self.select_bundles_for_peer(peer_ids, peer_node,
+                        local_snapshot=self._relay_visible_bundles(local_bundles, peer_node))
+                )
+                outgoing_batch = self._bundles_to_batch(bundles_for_peer, peer_node)
+                outgoing_batch["ack_ids"], outgoing_batch["ack_inventory"] = self._retained_batch_receipt(batch_data)
+                if self.trace is not None:
+                    outgoing_batch["observation_ack_exchange_id"] = batch_data.get("observation_exchange_id")
+                t_p4_start = time.perf_counter()
+                phase = "batch_send"
+                sent_bytes += self._send(writer, outgoing_batch)
+                writer.flush()
+                t_p4 = time.perf_counter()
 
-            phase = "ack_recv"
-            ack, n = self._recv(reader)
-            t_p5 = time.perf_counter()
-            received_bytes += n
-            if ack.get("type") != "exchange_ack":
-                raise ConnectionError(f"invalid exchange acknowledgement: {ack!r}")
-            acknowledged = sorted({b.bundle_id for b in bundles_for_peer}.intersection(ack.get("ids", [])))
-            self._remember_peer_has(peer_node, acknowledged, ack)
-            if self.trace is not None:
-                self.trace.acknowledge(peer_node, ack.get("observation_exchange_id"), acknowledged)
+                phase = "ack_recv"
+                ack, n = self._recv(reader)
+                t_p5 = time.perf_counter()
+                received_bytes += n
+                if ack.get("type") != "exchange_ack":
+                    raise ConnectionError(f"invalid exchange acknowledgement: {ack!r}")
+                acknowledged = sorted({b.bundle_id for b in bundles_for_peer}.intersection(ack.get("ids", [])))
+                self._remember_peer_has(peer_node, acknowledged, ack)
+                if self.trace is not None:
+                    self.trace.acknowledge(peer_node, ack.get("observation_exchange_id"), acknowledged)
 
-            sent_count = len(bundles_for_peer)
-            if sent_count == 0 and not batch_data.get("bundles"):
-                with self._sync_state_mu:
-                    peer_digest = self._peer_state_digest.get(peer_node)
-                if peer_digest is not None:
-                    self._mark_peer_synced(peer_node, self._local_state_digest(), peer_digest)
-            else:
-                self._clear_peer_synced(peer_node)
+                sent_count = len(bundles_for_peer)
+                if sent_count == 0 and not batch_data.get("bundles"):
+                    with self._sync_state_mu:
+                        peer_digest = self._peer_state_digest.get(peer_node)
+                    if peer_digest is not None:
+                        self._mark_peer_synced(peer_node, self._local_state_digest(), peer_digest)
+                else:
+                    self._clear_peer_synced(peer_node)
 
-            if self.discovery_mode == "mesh":
-                self._note_mesh_exchange_work(peer_node, peer_ip, peer_port, sent_count, received_count)
+                if self.discovery_mode == "mesh":
+                    self._note_mesh_exchange_work(peer_node, peer_ip, peer_port, sent_count, received_count)
 
-            self.exchange_completed(
-                peer_node=peer_node,
-                sent_bundles=[b for b in bundles_for_peer if b.bundle_id in acknowledged],
-                received_count=received_count,
-                sent_count=sent_count,
-            )
-            exchange_duration_ms = (t_p5 - t_ex_start) * 1000.0
-            self.record_event({
-                "event":          "exchange",
-                "peer":           peer_node,
-                "peer_ip":        peer_ip,
-                "peer_port":      peer_port,
-                "sent":           sent_count,
-                "received":       received_count,
-                "sent_bytes":     sent_bytes,
-                "received_bytes": received_bytes,
-                "local_id_count": len(local_ids),
-                "peer_id_count": len(peer_ids),
-                "wire_encoding": active_wire_encoding(),
-                "exchange_duration_ms": round(exchange_duration_ms, 4),
-                "phase_timings_ms": {
-                    "connect_ms": round(connect_ms, 4),
-                    "sv_send_ms": round((t_p1 - t_p0) * 1000.0, 4),
-                    "sv_recv_ms": round((t_p2 - t_p1) * 1000.0, 4),
-                    "batch_recv_ms": round((t_p3 - t_p2) * 1000.0, 4),
-                    "batch_send_ms": round((t_p4 - t_p4_start) * 1000.0, 4),
-                    "ack_recv_ms": round((t_p5 - t_p4) * 1000.0, 4),
-                },
-                "store_diagnostics": dict(self.store.diagnostics),
-            })
+                self.exchange_completed(
+                    peer_node=peer_node,
+                    sent_bundles=[b for b in bundles_for_peer if b.bundle_id in acknowledged],
+                    received_count=received_count,
+                    sent_count=sent_count,
+                )
+                exchange_duration_ms = (t_p5 - t_ex_start) * 1000.0
+                self.record_event({
+                    "event":          "exchange",
+                    "contact_round": round_index + 1,
+                    "peer":           peer_node,
+                    "peer_ip":        peer_ip,
+                    "peer_port":      peer_port,
+                    "sent":           sent_count,
+                    "received":       received_count,
+                    "sent_bytes":     sent_bytes,
+                    "received_bytes": received_bytes,
+                    "local_id_count": len(local_ids),
+                    "peer_id_count": len(peer_ids),
+                    "wire_encoding": active_wire_encoding(),
+                    "exchange_duration_ms": round(exchange_duration_ms, 4),
+                    "phase_timings_ms": {
+                        "connect_ms": round(connect_ms, 4),
+                        "sv_send_ms": round((t_p1 - t_p0) * 1000.0, 4),
+                        "sv_recv_ms": round((t_p2 - t_p1) * 1000.0, 4),
+                        "batch_recv_ms": round((t_p3 - t_p2) * 1000.0, 4),
+                        "batch_send_ms": round((t_p4 - t_p4_start) * 1000.0, 4),
+                        "ack_recv_ms": round((t_p5 - t_p4) * 1000.0, 4),
+                    },
+                    "store_diagnostics": dict(self.store.diagnostics),
+                })
+                total_sent += sent_count
+                total_received += received_count
+                round_index += 1
+                if (not continuous or not (acknowledged or received_count)
+                        or time.monotonic() - contact_started >= 2.0):
+                    break
+            sent_count, received_count = total_sent, total_received
             success = True
 
         except ConnectionError as exc:
