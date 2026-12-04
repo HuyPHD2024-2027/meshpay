@@ -18,8 +18,8 @@ Existing numerical source tables, radio validation receipts, experiment specific
 Restore only publication images required by a deck/paper, with SHA-256 verification:
 
 ```bash
-python3 scripts/meshpay.py restore-assets report-slides
-python3 scripts/meshpay.py publish report-slides --check-only
+python3 -m meshpay restore-assets report-slides
+python3 -m meshpay publish report-slides --check-only
 ```
 
 Use `restore-assets all` for every registered historical asset, or regenerate new PNGs from their recorded run and update provenance. Restoration never overwrites differing local assets. A shallow clone needs the historical commit fetched before recovery. Generated/restored images stay ignored.
@@ -36,9 +36,9 @@ To recover the retired satellite demo or archived notes, use `git restore --sour
 ## Current commands
 
 ```bash
-python3 scripts/meshpay.py check all
-python3 scripts/meshpay.py check radio --native
-sudo python3 scripts/meshpay.py run radio-base
+python3 -m meshpay check all
+python3 -m meshpay check radio --native
+sudo python3 -m meshpay run radio-base
 ```
 
 Do not remove the native patch, benchmark scripts, test fixtures or previous radio implementations merely because they have one caller. The source-level refactor and local candidate integration are separate work. The newer work/he-su-validation-20261204 candidate (fadfb21e in the handoff) was not available on the GitHub remote during this audit.

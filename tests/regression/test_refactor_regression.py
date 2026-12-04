@@ -1,5 +1,5 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import ast
 import hashlib
@@ -10,14 +10,14 @@ import sys
 
 import pytest
 
-from attacks.lifecycle import AttackLifecycle
-from attacks.controller import BenchmarkAttack
-from dtn.observations import normalize_router_event
+from meshpay.attacks.lifecycle import AttackLifecycle
+from meshpay.attacks.controller import BenchmarkAttack
+from meshpay.telemetry.observations import normalize_router_event
 from examples import meshpay_benchmark as benchmark
-from meshpay.benchmark import payment_config, scenarios, collectors
-from meshpay.benchmark.log_io import load_jsonl, read_jsonl_strict
-from meshpay.benchmark.payment_metrics import collect_payment_metrics
-from meshpay.benchmark.run_artifacts import failure_reason, replay_command, reserve_run, write_new_json
+from meshpay.experiments.benchmark import payment_config, scenarios, collectors
+from meshpay.experiments.benchmark.log_io import load_jsonl, read_jsonl_strict
+from meshpay.experiments.benchmark.payment_metrics import collect_payment_metrics
+from meshpay.experiments.benchmark.run_artifacts import failure_reason, replay_command, reserve_run, write_new_json
 
 
 FIXTURES = ROOT / "tests/fixtures"

@@ -1,5 +1,5 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import sys
 

@@ -3,7 +3,7 @@
 ## Current evidence status
 
 This model's correctness and measured accuracy are separate from repository
-organization. Consult `python3 scripts/meshpay.py studies` and the run catalog for
+organization. Consult `python3 -m meshpay studies` and the run catalog for
 current recorded evidence. Native inputs retain stable identities and hashes
 across the directory refactor; the C model and PER implementation are unchanged.
 The publication manifest explicitly labels pending assets and unresolved legacy
@@ -61,8 +61,8 @@ E[T_service | attempts] = sum_a [34 + 9 CW_a/2 + T_PPDU,a + response_or_timeout_
 
 The 44 us preamble and 8 us packet extension are separate terms. The 16 service
 bits and one 6-bit BCC tail are explicit timing approximations; HE LDPC padding
-and coding are not implemented. `analysis/radio/audited.py` is the
-current independent arithmetic. Historical `analysis/radio/legacy.py` payload
+and coding are not implemented. `meshpay/models/radio/audited.py` is the
+current independent arithmetic. Historical `meshpay/models/radio/legacy.py` payload
 references retain their unpadded v1 assumptions for reproducibility.
 
 - **RF airtime:** data PPDUs plus successful modeled transmitted ACK/BA; excludes
@@ -88,7 +88,7 @@ all TCP exchanges. Additional ACKs, segmentation, aggregates and retries count.
 Reproduce the calculated CSV/JSON references in a fresh directory:
 
 ```bash
-python3 -m analysis.radio.references --output NEW_REFERENCE_DIR
+python3 -m meshpay.analysis.radio.references --output NEW_REFERENCE_DIR
 ```
 
 Workspace outputs: `results/figures/wifi6_slides/references/`.
@@ -175,12 +175,12 @@ also waits through its declared window after the final scheduled submission
 In an authenticated root terminal, run one command from the repository:
 
 ```bash
-sudo python3 scripts/meshpay.py run radio-base
+sudo python3 -m meshpay run radio-base
 ```
 
 Under sudo, the launcher runs Python tests as the invoking user so that their
 user-installed pytest remains available. Native installation and Mininet retain
-root privileges. `python3 scripts/meshpay.py run radio-base --check-only` runs
+root privileges. `python3 -m meshpay run radio-base --check-only` runs
 the test/build checks without installing or starting emulation.
 
 It checks Python/native tests, installs the current stack, uses a new UTC-stamped
@@ -194,13 +194,13 @@ held-out measurements; earlier pre-audit runs are historical evidence only.
 Without root:
 
 ```bash
-python3 scripts/meshpay.py check radio --native
-python3 -m experiments.radio.native
-python3 -m experiments.radio.calibration --dry-run
-python3 -m experiments.radio.base --dry-run
+python3 -m meshpay check radio --native
+python3 -m meshpay.experiments.radio.native
+python3 -m meshpay.experiments.radio.calibration --dry-run
+python3 -m meshpay.experiments.radio.base --dry-run
 ```
 
-`python3 scripts/meshpay.py analyze radio-figures --run RUN --preflight PREFLIGHT --output NEW_FIGURE_DIR`
+`python3 -m meshpay analyze radio-figures --run RUN --preflight PREFLIGHT --output NEW_FIGURE_DIR`
 creates the six measured replacements only for a valid current-revision run.
 It exports timing/attribution, per-phase bytes/gaps, connection timing, time bins,
 phase-abort cohorts, payment/MAC summary, counter definitions and logical versus
@@ -211,7 +211,7 @@ exposure is not labeled a proven collision cause. Settlement starts at its
 observed timing marker and is shaded. One mobile seed has no across-seed error
 bars or density trends.
 
-Then use `python3 -m analysis.reporting.radio_slides --figures NEW_FIGURE_DIR`. The target is
+Then use `python3 -m meshpay.analysis.reporting.radio_slides --figures NEW_FIGURE_DIR`. The target is
 `/home/huydq/PHD2024-2027/Latex/Presentations/Second_Year_PHD_Report_Slides/wifi6_and_scheduling.tex`;
 the audit section is `radio_exchange_audit_r3.tex`. Pre-audit TeX/PDF copies are
 retained alongside it. Pending panels are under
@@ -226,7 +226,7 @@ The radio gate reports each condition explicitly. Reassess preserved artifacts
 without overwriting their original status:
 
 ```bash
-python3 scripts/meshpay.py analyze radio-run --run RUN --output NEW_ASSESSMENT
+python3 -m meshpay analyze radio-run --run RUN --output NEW_ASSESSMENT
 ```
 
 The seed-101 run `approved_20261203T134527Z` produced 1080 payments, 58
@@ -247,7 +247,7 @@ To repeat only the mobile stage after this shutdown fix, reuse the completed
 held-out calibration and select a fresh output root:
 
 ```bash
-sudo python3 scripts/meshpay.py run radio-mobile \
+sudo python3 -m meshpay run radio-mobile \
   --preflight results/radio_exchange_v2/ax5-audit-r3/approved_20261203T134527Z/preflight_heldout/PASS.json \
   --output-root results/radio_exchange_v2/ax5-audit-r3/shutdown_fixed_seed101
 ```

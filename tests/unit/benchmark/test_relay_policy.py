@@ -1,14 +1,14 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import pytest
 
-from attacks.relay_policy import RelayFaultPolicy, RelayPolicyConfig
-from dtn.bundle import Bundle
-from dtn.spray_and_wait import SprayAndWaitRouter
+from meshpay.attacks.relay_policy import RelayFaultPolicy, RelayPolicyConfig
+from meshpay.dtn.bundle import Bundle
+from meshpay.dtn.routing.spray_and_wait import SprayAndWaitRouter
 from examples.meshpay_benchmark import resolve_attack_target_plan
-from meshpay.benchmark.payment_config import MeshPayBenchmarkConfig
-from meshpay.benchmark.scenarios import station_params
+from meshpay.experiments.benchmark.payment_config import MeshPayBenchmarkConfig
+from meshpay.experiments.benchmark.scenarios import station_params
 from dataclasses import MISSING, fields
 import json
 from pathlib import Path

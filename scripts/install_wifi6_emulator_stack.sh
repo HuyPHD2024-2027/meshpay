@@ -9,11 +9,11 @@ cd "${REPO_ROOT}"
 
 HOSTAPD_DIR="${HOSTAPD_DIR:-/home/huydq/PHD2024-2027/mininet-wifi/hostap/hostapd}"
 WMEDIUMD_DIR="${WMEDIUMD_DIR:-/home/huydq/PHD2024-2027/wmediumd}"
-PATCH_FILE="${REPO_ROOT}/native/wmediumd/patches/wmediumd_wifi6_ax5.patch"
-COLLISION_PATCH_FILE="${REPO_ROOT}/native/wmediumd/patches/wmediumd_collision_counters.patch"
-RADIO_PATCH_FILE="${REPO_ROOT}/native/wmediumd/patches/wmediumd_contention_v2.patch"
-RADIO_SOURCE_DIR="${REPO_ROOT}/native/wmediumd"
-V1_PATCH_FILE="${REPO_ROOT}/native/wmediumd/patches/wmediumd_wifi6_ax5_v1.patch"
+PATCH_FILE="${REPO_ROOT}/meshpay/network/wifi6/native/patches/wmediumd_wifi6_ax5.patch"
+COLLISION_PATCH_FILE="${REPO_ROOT}/meshpay/network/wifi6/native/patches/wmediumd_collision_counters.patch"
+RADIO_PATCH_FILE="${REPO_ROOT}/meshpay/network/wifi6/native/patches/wmediumd_contention_v2.patch"
+RADIO_SOURCE_DIR="${REPO_ROOT}/meshpay/network/wifi6/native"
+V1_PATCH_FILE="${REPO_ROOT}/meshpay/network/wifi6/native/patches/wmediumd_wifi6_ax5_v1.patch"
 
 HOSTAPD_BIN="/usr/local/bin/hostapd"
 WMEDIUMD_BIN="/usr/bin/wmediumd"
@@ -136,11 +136,11 @@ for radio_source in contention_v2.h wmediumd_radio_v2.inc; do
 done
 
 if ! grep -q 'get_error_prob_he_mcs' "${WMEDIUMD_DIR}/wmediumd/per.c"; then
-    patch -d "${WMEDIUMD_DIR}" -p1 --forward < "${REPO_ROOT}/native/wmediumd/patches/wmediumd_he_per.patch"
+    patch -d "${WMEDIUMD_DIR}" -p1 --forward < "${REPO_ROOT}/meshpay/network/wifi6/native/patches/wmediumd_he_per.patch"
     PATCHED_NOW=1
 fi
 # Fingerprint all native inputs, including local source edits and patches.
-NATIVE_FINGERPRINT="$(python3 -m experiments.common.provenance --source "${WMEDIUMD_DIR}" --fingerprint)"
+NATIVE_FINGERPRINT="$(python3 -m meshpay.experiments.common.provenance --source "${WMEDIUMD_DIR}" --fingerprint)"
 STAMP="${WMEDIUMD_BIN}.meshpay-source-sha256"
 if [[ ! -f "${STAMP}" ]] || [[ "$(cat "${STAMP}")" != "${NATIVE_FINGERPRINT}" ]]; then
     PATCHED_NOW=1

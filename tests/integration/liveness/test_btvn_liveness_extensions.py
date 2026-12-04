@@ -1,5 +1,5 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import json
 from pathlib import Path
@@ -9,10 +9,10 @@ import time
 
 import pytest
 
-from dtn.bundle import Bundle
-from dtn.store import BundleStore
+from meshpay.dtn.bundle import Bundle
+from meshpay.dtn.store import BundleStore
 from examples import meshpay_benchmark as benchmark
-from experiments.liveness.suite import (
+from meshpay.experiments.liveness.suite import (
     DEFAULT_BASELINE,
     SPEC_LOOKUP,
     build_benchmark_config,
@@ -22,8 +22,8 @@ from experiments.liveness.suite import (
     select_relays_from_control,
     write_byzantine_plan_file,
 )
-from meshpay.benchmark.run_artifacts import reserve_run
-from meshpay.benchmark.scenarios import station_params
+from meshpay.experiments.benchmark.run_artifacts import reserve_run
+from meshpay.experiments.benchmark.scenarios import station_params
 
 
 def _make_bundle(bundle_id: str, created_at: float, hops: list[str], size_bytes: int = 200) -> Bundle:
@@ -138,7 +138,7 @@ def test_btvn_suite_specs_byzantine_plans_and_relay_selection(tmp_path):
 def test_btvn_suite_dry_run_covers_all_campaigns():
     root = Path(ROOT)
     proc = subprocess.run(
-        [sys.executable, str(root / "experiments/liveness/suite.py"),
+        [sys.executable, str(root / "meshpay/experiments/liveness/suite.py"),
          "--dry-run", "--campaign", "all", "--seeds", "20"],
         cwd=root,
         capture_output=True,
@@ -182,8 +182,8 @@ def test_staged_byzantine_plan_allows_fresh_reserve_run(tmp_path):
 
 
 def test_standalone_btvn_plotting_extracts_weight_curve(tmp_path):
-    from dtn.tracing import EventWriter, TraceContext
-    from analysis.reporting.liveness import extract_weight_curve
+    from meshpay.telemetry.tracing import EventWriter, TraceContext
+    from meshpay.analysis.reporting.liveness import extract_weight_curve
 
     (tmp_path / "traces").mkdir()
     (tmp_path / "weighted_quorum_state.json").write_text(json.dumps({
@@ -269,7 +269,7 @@ def test_benchmark_cli_wifi_mode_defaults_and_validation(monkeypatch, tmp_path):
 
 
 def test_scenarios_ax5_passes_mode_channel_ht20_and_calibrates_after_build(monkeypatch, tmp_path):
-    from meshpay.benchmark import scenarios
+    from meshpay.experiments.benchmark import scenarios
 
     monkeypatch.setattr(
         sys,
@@ -331,7 +331,7 @@ def test_scenarios_ax5_passes_mode_channel_ht20_and_calibrates_after_build(monke
 def test_btvn_suite_dry_run_defaults_to_ax5_and_supports_legacy_g():
     root = Path(ROOT)
     proc_ax5 = subprocess.run(
-        [sys.executable, str(root / "experiments/liveness/suite.py"),
+        [sys.executable, str(root / "meshpay/experiments/liveness/suite.py"),
          "--dry-run", "--campaign", "M", "--seeds", "20"],
         cwd=root, capture_output=True, text=True, check=True,
     )
@@ -343,7 +343,7 @@ def test_btvn_suite_dry_run_defaults_to_ax5_and_supports_legacy_g():
     assert "--wifi-mode ax5 --channel 36 --bw-mhz 20" in payload_ax5["runs"][0]["command"]
 
     proc_g = subprocess.run(
-        [sys.executable, str(root / "experiments/liveness/suite.py"),
+        [sys.executable, str(root / "meshpay/experiments/liveness/suite.py"),
          "--dry-run", "--campaign", "M", "--seeds", "20", "--wifi-mode", "g"],
         cwd=root, capture_output=True, text=True, check=True,
     )
@@ -355,7 +355,7 @@ def test_btvn_suite_dry_run_defaults_to_ax5_and_supports_legacy_g():
 
 
 def test_apply_wifi6_station_calibration_uses_active_wintf_name(monkeypatch):
-    import meshpay.benchmark.wifi6_emulation as w6
+    import meshpay.network.wifi6.emulator as w6
 
     monkeypatch.setattr(w6, "hostapd_supports_80211ax", lambda: False)
     cmds: list[tuple[str, str]] = []
@@ -396,8 +396,8 @@ def test_apply_wifi6_station_calibration_uses_active_wintf_name(monkeypatch):
 
 
 def test_campaign_t_specs_and_slides_preset_cover_drop_table(tmp_path):
-    from experiments.liveness.suite import SLIDES_PRESET_CASE_IDS, _case_passed
-    from analysis.reporting.liveness import (
+    from meshpay.experiments.liveness.suite import SLIDES_PRESET_CASE_IDS, _case_passed
+    from meshpay.analysis.reporting.liveness import (
         DROP_TABLE_SCENARIOS,
         generate_l8_roundtrip_hops,
         load_btvn_suite_runs,
@@ -464,7 +464,7 @@ def test_campaign_t_specs_and_slides_preset_cover_drop_table(tmp_path):
 
 
 def test_extract_btvn_metrics_captures_hops_and_layer_drops(tmp_path):
-    from experiments.liveness.suite import extract_btvn_metrics
+    from meshpay.experiments.liveness.suite import extract_btvn_metrics
 
     run_dir = tmp_path / "run_t"
     traces = run_dir / "traces"
@@ -501,7 +501,7 @@ def test_extract_btvn_metrics_captures_hops_and_layer_drops(tmp_path):
         }),
         encoding="utf-8",
     )
-    from dtn.tracing import EventWriter, TraceContext
+    from meshpay.telemetry.tracing import EventWriter, TraceContext
 
     pay_events = [
         {"event": "payment_created", "order_id": "o1", "time": 105.0},
@@ -549,7 +549,7 @@ def test_extract_btvn_metrics_captures_hops_and_layer_drops(tmp_path):
 
 
 def test_l7_l8_and_drop_table_plot_generation(tmp_path):
-    from analysis.reporting.liveness import (
+    from meshpay.analysis.reporting.liveness import (
         apply_pub_style,
         generate_c2_packet_drop_table,
         generate_campaign_t_hops_and_drops,
@@ -625,7 +625,7 @@ def test_l7_l8_and_drop_table_plot_generation(tmp_path):
 
 
 def test_campaign_t_density_figures_and_collision_table(tmp_path):
-    from analysis.reporting.liveness import (
+    from meshpay.analysis.reporting.liveness import (
         apply_pub_style,
         generate_campaign_t_density_figures,
     )
@@ -684,7 +684,7 @@ def test_campaign_t_density_figures_and_collision_table(tmp_path):
 
 
 def test_update_c2_slides_populates_notes_and_drop_table(tmp_path):
-    from analysis.reporting.report_slides import update_c2_slides
+    from meshpay.analysis.reporting.report_slides import update_c2_slides
 
     real_c2 = Path("/home/huydq/PHD2024-2027/Latex/Second_Year_PHD_Report_Slides/contribution_2.tex")
     slides_dir = tmp_path / "slides"

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import pytest
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 
 def test_public_workflow_is_rootless_to_inspect_and_keeps_approved_scope():
@@ -16,7 +16,7 @@ def test_public_workflow_is_rootless_to_inspect_and_keeps_approved_scope():
 
 
 def test_catalog_preserves_raw_files_and_does_not_promote_process_pass(tmp_path):
-    from experiments.common.catalog import index_runs
+    from meshpay.experiments.common.catalog import index_runs
     run=tmp_path/'raw/study/run';run.mkdir(parents=True)
     (run/'btvn_run_status.json').write_text(json.dumps({'status':'PASS'}))
     (run/'benchmark_config.json').write_text(json.dumps({'clients':20,'authorities':8,'seed':101}))
@@ -31,7 +31,7 @@ def test_catalog_preserves_raw_files_and_does_not_promote_process_pass(tmp_path)
 
 
 def test_publication_rejects_changed_assets_without_rewriting_them(tmp_path,monkeypatch):
-    from analysis.reporting import publication
+    from meshpay.analysis.reporting import publication
     asset=tmp_path/'figure.png';asset.write_bytes(b'publication reference bytes')
     source=tmp_path/'main.tex';source.write_text('source')
     manifest=tmp_path/'publications.json'
@@ -48,7 +48,7 @@ def test_publication_rejects_changed_assets_without_rewriting_them(tmp_path,monk
 
 def test_runtime_and_analysis_do_not_import_executable_scripts():
     violations=[]
-    for directory in ('dtn','meshpay','experiments','analysis'):
+    for directory in ('meshpay',):
         for path in (ROOT/directory).rglob('*.py'):
             for node in ast.walk(ast.parse(path.read_text())):
                 imports=[node.module] if isinstance(node,ast.ImportFrom) else [n.name for n in node.names] if isinstance(node,ast.Import) else []
@@ -57,10 +57,10 @@ def test_runtime_and_analysis_do_not_import_executable_scripts():
 
 
 def test_router_keeps_wire_api_and_method_dispatch():
-    from dtn.router import DTNRouter,_encode_message,_decode_message
-    from dtn import wire
-    from dtn.transport import TCPExchangeMixin
-    from dtn.discovery import ContactDiscoveryMixin
+    from meshpay.dtn.router import DTNRouter,_encode_message,_decode_message
+    from meshpay.dtn import wire
+    from meshpay.dtn.transport import TCPExchangeMixin
+    from meshpay.dtn.discovery import ContactDiscoveryMixin
     assert _encode_message is wire._encode_message
     assert _decode_message(_encode_message({'type':'summary','ids':[]}))=={'type':'summary','ids':[]}
     assert DTNRouter.exchange_with_peer is TCPExchangeMixin.exchange_with_peer
@@ -68,7 +68,7 @@ def test_router_keeps_wire_api_and_method_dispatch():
 
 
 def test_publication_assets_use_local_results():
-    manifest=json.loads((ROOT/'experiments/studies/publications.json').read_text())
+    manifest=json.loads((ROOT/'configs/studies/publications.json').read_text())
     for publication in manifest['publications'].values():
         for asset in publication['assets']:
             path=ROOT/asset['canonical']
@@ -77,12 +77,12 @@ def test_publication_assets_use_local_results():
             if 'snapshot_commit' in asset:
                 assert len(asset['snapshot_commit'])==40
             if path.exists():
-                from analysis.reporting.publication import digest
+                from meshpay.analysis.reporting.publication import digest
                 assert digest(path)==asset['sha256']
 
 
 def test_restore_assets_checks_digest_and_never_overwrites(tmp_path, monkeypatch):
-    from analysis.reporting import publication
+    from meshpay.analysis.reporting import publication
     import hashlib
     data=b'historical figure bytes'
     relative='results/figures/reference.png'
@@ -115,17 +115,31 @@ def test_restore_assets_checks_digest_and_never_overwrites(tmp_path, monkeypatch
 
 
 def test_no_legacy_image_formats_in_active_curated_assets():
-    from experiments.paths import FIGURES_ROOT
+    from meshpay.paths import FIGURES_ROOT
     for path in FIGURES_ROOT.rglob('*'):
         if path.is_file():
             assert path.suffix.lower() not in {'.pdf','.jpg','.jpeg'},path
 
 
 def test_pending_radio_panels_export_png_only(tmp_path,monkeypatch):
-    from analysis.reporting import radio
+    from meshpay.analysis.reporting import radio
     out=tmp_path/'figures'
     monkeypatch.setattr(sys,'argv',['radio','--pending','--output',str(out)])
     radio.main()
     assert {p.stem for p in out.glob('*.png')}==set(radio.NAMES)
     assert not list(out.glob('*.pdf'))
     assert json.loads((out/'status.json').read_text())['status']=='PENDING_ROOT_EXECUTION'
+
+
+def test_canonical_package_layout():
+    from meshpay.experiments.common.layout import check_layout
+    result = check_layout()
+    assert result["status"] == "PASS"
+    assert result["python_files"] > 0
+
+
+def test_canonical_cli_catalog_and_compatibility_wrapper():
+    canonical = subprocess.check_output([sys.executable, "-m", "meshpay", "studies"], cwd=ROOT, text=True)
+    wrapper = subprocess.check_output([sys.executable, str(ROOT / "scripts/meshpay.py"), "studies"], cwd=ROOT, text=True)
+    assert canonical == wrapper
+    assert "radio-base" in canonical

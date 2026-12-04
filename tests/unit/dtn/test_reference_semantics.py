@@ -2,9 +2,9 @@
 import tempfile
 import unittest
 from pathlib import Path
-from dtn.bundle import Bundle
-from dtn.epidemic import EpidemicRouter
-from dtn.store import BundleStore
+from meshpay.dtn.bundle import Bundle
+from meshpay.dtn.routing.epidemic import EpidemicRouter
+from meshpay.dtn.store import BundleStore
 
 
 class ReferenceSemanticsTest(unittest.TestCase):

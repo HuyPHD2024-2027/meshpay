@@ -1,10 +1,10 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import json
 import pytest
 
-from experiments.common.storage import cleanup_completed_run
+from meshpay.experiments.common.storage import cleanup_completed_run
 
 
 def test_cleanup_requires_recomputation_and_only_deletes_registered_files(tmp_path):

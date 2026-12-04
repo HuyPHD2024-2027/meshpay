@@ -1,22 +1,21 @@
 # Architecture
 
-`meshpay/offline/` owns payment validation and strict weighted-quorum confirmation.
-`dtn/` remains payload-agnostic store-carry-forward transport. Confirmation and
-recipient acceptance remain distinct outcomes.
+The research code is grouped inside one Python package.
 
-The DTN implementation is split by responsibility:
+| Layer | Package |
+| --- | --- |
+| Payment validation and weighted quorum | meshpay.payments |
+| Opportunistic network, bundle store and TCP | meshpay.dtn |
+| Routing policies | meshpay.dtn.routing |
+| Network and Wi-Fi 6 substrate | meshpay.network |
+| Analytical radio models | meshpay.models.radio |
+| Observations and trace formats | meshpay.telemetry |
+| Fault injection | meshpay.attacks |
+| Experiment orchestration and benchmark runtime | meshpay.experiments |
+| Offline metrics and publication generation | meshpay.analysis |
 
-- `router.py`: router-owned state, bundle handling, control IPC and public API.
-- `transport.py`: persistent TCP sessions, exchanges and retry/backoff handling.
-- `discovery.py`: ad-hoc discovery and mesh contact scheduling.
-- `wire.py`: compact JSON and legacy codec; `dtn.router` retains public reexports.
-- `tracing.py`, `radio_trace.py`, `transport_trace.py`: opt-in observations.
+The canonical command is `python3 -m meshpay`. Existing benchmark and CLI script paths remain compatibility wrappers. Imports use the canonical package names. Study JSON is under `configs/studies/`; `meshpay.paths` centralizes root, configuration, native and routing paths. The protocol payload discriminator `meshpay.offline` is a wire value, not a Python import; it must not be renamed.
 
-The 65 pre-refactor router method bodies were extracted without changing their
-ASTs. Existing transport/discovery/wire regression tests remain required. No
-routing redesign or payment-aware selection was introduced by this refactor.
+This migration groups existing implementations rather than redesigning them. Do not modify the stable wireless substrate when evaluating a new routing policy. No native patch content is changed by relocation; logical source fingerprint keys remain stable. New traces record actual current paths. Historical runs are not rewritten.
 
-`experiments/` owns orchestration; `analysis/` owns interpretation; `native/`
-owns the custom wmediumd implementation. Runtime modules never import executable
-scripts. Shared HE parameters live in `analysis/radio/phy.py`; legacy service
-arithmetic is explicitly isolated in `analysis/radio/legacy.py`.
+Mininet-WiFi and its system dependencies stay at their existing upstream locations until separately verified. See ../../third_party/README.md.

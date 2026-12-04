@@ -1,17 +1,17 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 from dataclasses import replace
 import time
 from types import SimpleNamespace
 from uuid import uuid4
 
-from dtn.tracing import read_traces
-from meshpay.benchmark.protocol_trace import ProtocolTrace
-from meshpay.offline.crypto import sign_payload
-from meshpay.offline.quorum import authority_vote_signing_dict, has_weighted_quorum
-from meshpay.offline.weighted_quorum import WeightSnapshot
-from meshpay.types.transaction import AuthorityVote, SignedTransferOrder, TransferOrder
+from meshpay.telemetry.tracing import read_traces
+from meshpay.telemetry.protocol_trace import ProtocolTrace
+from meshpay.payments.crypto import sign_payload
+from meshpay.payments.quorum import authority_vote_signing_dict, has_weighted_quorum
+from meshpay.payments.weighted_quorum import WeightSnapshot
+from meshpay.payments.types.transaction import AuthorityVote, SignedTransferOrder, TransferOrder
 
 
 def signed_order_fixture(count=8):

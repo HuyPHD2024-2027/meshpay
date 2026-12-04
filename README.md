@@ -1,66 +1,54 @@
 # MeshPay research workspace
 
-MeshPay studies quorum validation for offline payments over opportunistic wireless
-networks. The current paper evaluates liveness under mobility, finite contact
-capacity and Byzantine faults. The Wi-Fi 6 work separately audits the emulator's
-radio timing and the 20-client/8-authority mobile base case. Adaptive scheduling
-and forwarding remain proposed work.
+MeshPay studies weighted Byzantine quorum collection for offline payments over opportunistic wireless networks. The wireless model is a controlled substrate, not the routing contribution. RF airtime, MAC service, complete exchange latency, certification and recipient acceptance remain different measurements.
 
-The payment lifecycle is `TransferOrder -> SignedTransferOrder -> ConfirmationOrder
--> recipient acceptance`. Confirmation, recipient acceptance, RF airtime, medium
-service and application elapsed time are distinct measurements.
-
-## Commands
-
-Run from this directory:
+## Run from the repository root
 
 ```bash
-python3 scripts/meshpay.py studies
-python3 scripts/meshpay.py check all
-python3 scripts/meshpay.py check radio --native
-python3 scripts/meshpay.py run radio-base --dry-run
-sudo python3 scripts/meshpay.py run radio-base
-python3 scripts/meshpay.py index --output results/catalog.json
-python3 scripts/meshpay.py restore-assets all
-python3 scripts/meshpay.py publish paper-2026
-python3 scripts/meshpay.py publish report-slides
-python3 scripts/meshpay.py publish wifi6-slides
+python3 -m meshpay --help
+python3 -m meshpay studies
+python3 -m meshpay check layout
+python3 -m meshpay check all
+python3 -m meshpay check radio --native
+sudo python3 -m meshpay install
+python3 -m meshpay run radio-base --dry-run
+sudo python3 -m meshpay run radio-base
+python3 -m meshpay analyze radio-pure-airtime TRACE --output NEW_OUTPUT
+python3 -m meshpay restore-assets report-slides
+python3 -m meshpay publish report-slides --check-only
 ```
 
-Tests and analysis normally run without root. Native installation and Mininet
-execution require root. Under sudo, checks use the invoking user's pytest.
-`examples/meshpay_benchmark.py` remains the privileged single-run benchmark API.
-See [INSTALL](INSTALL) for the underlying Mininet-WiFi environment.
+The previous `scripts/meshpay.py` command and `examples/meshpay_benchmark.py` remain thin compatibility entrypoints. Use `python3 -m meshpay run benchmark` for direct benchmark options. Run from a source checkout with installed Mininet-WiFi dependencies; wheel-only installation does not replace the system emulator or repository study catalog. Native installation and emulation require root. A layout check is not a native or live-emulation test.
 
-## Repository map
+## Package layout
 
-| Path | Responsibility |
-|---|---|
-| `meshpay/offline/`, `meshpay/types/` | Payment protocol, authorities, clients and quorum verification |
-| `dtn/` | Bundle storage, forwarding, wire framing, sessions and contact discovery |
-| `meshpay/benchmark/` | Resolved benchmark configuration, metrics and runtime instrumentation |
-| `experiments/` | Shared execution, liveness/radio orchestration and study specifications |
-| `analysis/` | Radio, payment/network interpretation and publication export |
-| `native/wmediumd/` | Custom radio implementation and patches |
-| `tests/` | Unit, integration and regression verification with preserved fixtures |
-| `results/` | Immutable raw run evidence and generated run catalog |
-| `results/figures/` | Local generated PNGs and tracked numerical source tables |
-| `docs/` | Current research and operational guidance |
+```text
+meshpay/
+  __main__.py            canonical CLI
+  paths.py               checkout, configuration and artifact locations
+  payments/              clients, authorities, weighted quorums, types
+  dtn/                   transport, discovery, store, wire
+    routing/             epidemic, spray-and-wait, PRoPHET
+  network/
+    wifi6/
+      emulator.py        wireless configuration
+      native/            original C sources and patches
+  models/radio/          analytical PHY/MAC and contention references
+  telemetry/             bundle, TCP, radio and protocol traces
+  attacks/               fault injection
+  experiments/           orchestration and benchmark runtime
+    benchmark/
+    liveness/
+    radio/
+  analysis/              interpretation, metrics and PNG reporting
+configs/
+  btvn_baseline/
+  studies/
+results/                 local raw runs and generated PNGs
+tests/                   regression, unit and integration checks
+third_party/             documented upstream boundary
+```
 
-Mininet-WiFi infrastructure under `mn_wifi/`, `bin/`, `hostap/` and the upstream
-examples remains available. The refactor does not redesign routing or change
-payment validation.
+The native C/header/patch bytes and upstream system dependencies retain their original identities. The upstream fork and Git submodules remain at required root paths; see [upstream boundary](third_party/README.md). Historical wire values such as `meshpay.offline` remain unchanged.
 
-## Publications and evidence
-
-Start with [the research guide](docs/README.md),
-[experiment commands](docs/experiments/README.md), and
-[retention/reproducibility](docs/reproducibility/README.md).
-`experiments/studies/publications.json` records figure placements, hashes,
-consumers and evidence status for the current paper and both slide decks.
-`MESHPAY_LATEX_ROOT` overrides the default sibling `../Latex` directory.
-
-A successful process, unit test or figure-integrity check does not establish a
-valid experiment. Preserve model revisions, exact run IDs, confirmation versus
-acceptance, run-end censoring and missing evidence. The results layout and PNG-only policy are documented in [results/figures/README.md](results/figures/README.md).
-See [cleanup inventory](docs/reproducibility/cleanup_inventory.md) for historical recovery commands and measured savings.
+See [architecture](docs/architecture/README.md), [experiments](docs/experiments/README.md), [radio model](docs/radio/model.md), and [reproducibility](docs/reproducibility/README.md). Historical artifacts are recoverable from their recorded Git commit; no new archive is tracked. Do not delete raw results or relabel historical observations as new measurements.

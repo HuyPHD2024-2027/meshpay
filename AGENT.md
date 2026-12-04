@@ -6,21 +6,21 @@ Read `context/context.md` and `docs/README.md` before changing protocol, attack,
 
 MeshPay studies resilient offline payments over opportunistic wireless networks. The current research tracks cover quorum liveness under mobility/capacity/Byzantine faults, audited Wi-Fi 6 radio validation, and proposed scheduling. Keep each publication linked to its own model revision and raw evidence.
 
-Current research tracks and publication assets are registered under `experiments/studies/`. The former `context/byzantine/task.md` is absent in this checkout; follow the user-authorized task and current research guide. Do not equate unit-test success with measured validation.
+Current research tracks and publication assets are registered under `configs/studies/`. The former `context/byzantine/task.md` is absent in this checkout; follow the user-authorized task and current research guide. Do not equate unit-test success with measured validation.
 
 ## Current protocol and repository map
 
-- `meshpay/offline/nodes/client.py`: honest client behavior and confirmation assembly.
-- `meshpay/offline/nodes/authority.py`: honest transfer validation, authority voting, and confirmation application.
-- `meshpay/offline/byzantine_nodes/`: implemented Byzantine client/authority profiles plus the conflicting-certificate safety oracle.
-- `meshpay/offline/quorum.py`: authority vote verification and strict weighted quorum (`3 * signed_weight > 2 * total_weight`).
-- `meshpay/offline/weighted_quorum.py`: run-scoped performance-weighted authority snapshots.
-- `dtn/`: payload-agnostic store-carry-forward routing and bundle storage.
+- `meshpay/payments/nodes/client.py`: honest client behavior and confirmation assembly.
+- `meshpay/payments/nodes/authority.py`: honest transfer validation, authority voting, and confirmation application.
+- `meshpay/payments/byzantine_nodes/`: implemented Byzantine client/authority profiles plus the conflicting-certificate safety oracle.
+- `meshpay/payments/quorum.py`: authority vote verification and strict weighted quorum (`3 * signed_weight > 2 * total_weight`).
+- `meshpay/payments/weighted_quorum.py`: run-scoped performance-weighted authority snapshots.
+- `meshpay/dtn/`: payload-agnostic store-carry-forward routing and bundle storage.
 - `examples/meshpay_benchmark.py`: privileged single-run benchmark entry point.
-- `scripts/meshpay.py`: public research command interface; `experiments/liveness/` and `experiments/radio/` orchestrate studies.
-- `attacks/`: packet loss, authority isolation, and valid targeted payment load.
-- `meshpay/benchmark/`: payment funnel, network metrics, and reports.
-- `analysis/`: radio, payment/network analysis and publication figures; `native/wmediumd/`: native radio sources and patches.
+- `scripts/meshpay.py`: public research command interface; `meshpay/experiments/liveness/` and `meshpay/experiments/radio/` orchestrate studies.
+- `meshpay/attacks/`: packet loss, authority isolation, and valid targeted payment load.
+- `meshpay/experiments/benchmark/`: payment funnel, network metrics, and reports.
+- `meshpay/analysis/`: radio, payment/network analysis and publication figures; `meshpay/network/wifi6/native/`: native radio sources and patches.
 - `logs/benchmarks/`: raw run artifacts; `results/figures/`: derived presentation artifacts (PNG only; keep source tables and provenance).
 
 The payment lifecycle is:
@@ -48,7 +48,7 @@ Crossing the authority-weight bound means the proof assumption is lost; it is no
 
 ### Actor profiles
 
-Implement Byzantine behavior through explicit profiles/adapters under `meshpay/offline/byzantine_nodes/`. Keep the honest `Client` and `Authority` validation path intact; add only narrow overridable hooks to those classes when needed.
+Implement Byzantine behavior through explicit profiles/adapters under `meshpay/payments/byzantine_nodes/`. Keep the honest `Client` and `Authority` validation path intact; add only narrow overridable hooks to those classes when needed.
 
 Authority profiles may include:
 
