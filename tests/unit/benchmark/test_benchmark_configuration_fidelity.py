@@ -73,3 +73,26 @@ def test_resolved_parameters_reach_station_and_mobility_setup(monkeypatch):
     assert net.mobility == {
         "time": 3, "model": "RandomDirection", "max_x": 180, "max_y": 160, "seed": 29,
     }
+
+
+def test_contact_defaults_and_explicit_opt_out(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["benchmark", "--routing", "epidemic"])
+    config = benchmark.build_config(benchmark.parse_args())
+    assert config.continuous_contact is True
+    assert config.legacy_vaccine_pruning is True
+    monkeypatch.setattr(sys, "argv", ["benchmark", "--routing", "epidemic",
+                                     "--no-continuous-contact", "--no-legacy-vaccine-pruning"])
+    config = benchmark.build_config(benchmark.parse_args())
+    assert config.continuous_contact is False
+    assert config.legacy_vaccine_pruning is False
+
+
+def test_attack_disables_unverified_pruning_by_default(monkeypatch):
+    args = ["benchmark", "--routing", "epidemic", "--attack", "packetloss"]
+    monkeypatch.setattr(sys, "argv", args)
+    config = benchmark.build_config(benchmark.parse_args())
+    assert config.continuous_contact is True
+    assert config.legacy_vaccine_pruning is False
+    monkeypatch.setattr(sys, "argv", args + ["--legacy-vaccine-pruning"])
+    with pytest.raises(ValueError, match="trusted no-attack"):
+        benchmark.build_config(benchmark.parse_args())
