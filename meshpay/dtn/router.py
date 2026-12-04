@@ -399,20 +399,20 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
         local_bundles: List[Bundle],
         local_ids: Set[str],
     ) -> dict:
-        """Small control message: routing metadata and possession-history generation.
+        """Advertise exact current inventory alongside retained-bundle receipts.
 
-        DTN7-inspired forwarding history replaces repeatedly advertising bundle IDs.
-        A receiver acknowledges current retention, not merely decoded bytes.
+        Inventory suppresses duplicates even on the first direct encounter.
+        Receipts still confirm actual retention and drive replication accounting.
         """
         return {
             "type": "summary",
             "node": self.node,
             "epoch": self._router_epoch,
             "inventory_version": self.store.remove_version,
-            "inventory_mode": "receipt_history_v1",
-            "ids": [],
+            "inventory_mode": "exact_inventory_v1",
+            "ids": sorted(local_ids),
             "store_count": len(local_ids),
-            "summary_complete": not local_ids,
+            "summary_complete": True,
             "routing": self.summary_metadata(),
         }
 
@@ -432,6 +432,9 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
                 self._peer_inventory_versions[peer_node] = version
                 self._peer_known_ids[peer_node] = set()
             known = self._peer_known_ids.setdefault(peer_node, set())
+            if summary.get("summary_complete") is True:
+                # A complete inventory supersedes earlier possession hints.
+                known.clear()
             known.update(ids)
             # Clean history only when local storage actually loses bundles.
             local_generation = self.store.remove_version
