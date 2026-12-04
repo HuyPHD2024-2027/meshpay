@@ -88,6 +88,7 @@ class BundleStore:
             "capacity_drops": 0,
             "confirmation_prunes": 0,
             "superseded_drops": 0,
+            "concurrent_duplicate_drops": 0,
             "events_recorded": 0,
             "events_written": 0,
             "delivered_written": 0,
@@ -152,7 +153,11 @@ class BundleStore:
                     and self._order_id_for_bundle(bundle) in self._confirmed_order_ids):
                 self.diagnostics["superseded_drops"] += 1
                 return False
-            is_new = bundle.bundle_id not in self._bundles
+            existing = self._bundles.get(bundle.bundle_id)
+            if existing is not None and not existing.expired():
+                self.diagnostics["concurrent_duplicate_drops"] += 1
+                return False
+            is_new = existing is None
             if is_new and (self.max_bundles > 0 or self.max_bytes > 0):
                 self._prune_expired_unlocked()
                 while self._bundles and (
