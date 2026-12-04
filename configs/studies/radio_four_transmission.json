@@ -1,9 +1,0 @@
-{
-  "schema_version": 2,
-  "purpose": "Original slide reference: four specified aggregate PSDUs, successful initial attempts, piggybacked TCP ACKs, no extra transmissions.",
-  "calibration_seeds": [],
-  "exchanges": [{
-    "name": "original-four-TXOP-reference",
-    "frames": [{"psdu_bytes": 502}, {"psdu_bytes": 502}, {"psdu_bytes": 2908}, {"psdu_bytes": 158}]
-  }]
-}
