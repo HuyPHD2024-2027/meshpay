@@ -175,3 +175,36 @@ class RawNetworkStatsCollector(threading.Thread):
         except Exception:
             pass
         self.join(timeout=2.0)
+
+
+class PositionCollector(threading.Thread):
+    """Sample emulator coordinates without running commands in node namespaces."""
+    def __init__(self, path, nodes, interval=1.0):
+        super().__init__(name="PositionCollector", daemon=True)
+        self.path = Path(path)
+        self.nodes = list(nodes)
+        self.interval = interval
+        self.stop_event = threading.Event()
+
+    def run(self):
+        import math
+        with self.path.open("w", encoding="utf-8", buffering=1) as stream:
+            while not self.stop_event.is_set():
+                positions = {}
+                for node in self.nodes:
+                    try:
+                        raw = node.position
+                        if isinstance(raw, str):
+                            raw = raw.split(",")
+                        pos = [float(v) for v in raw][:3]
+                        if len(pos) == 3 and all(math.isfinite(v) for v in pos):
+                            positions[node.name] = pos
+                    except (AttributeError, TypeError, ValueError):
+                        continue
+                stream.write(json.dumps({"time": time.time(), "positions": positions}) + "\n")
+                self.stop_event.wait(self.interval)
+
+    def stop(self):
+        self.stop_event.set()
+        if self.ident is not None:
+            self.join()
