@@ -426,7 +426,7 @@ KINDS = (
 )
 
 
-def _load_shared_bundles(r: EpidemicRouter, count: int) -> None:
+def _load_shared_bundles(r: _HistoricalWireRouter, count: int) -> None:
     for i in range(count):
         b = Bundle.create("sta1", "sta3", {{"seq": i}}, ttl=120.0)
         b.bundle_id = f"{{i:024x}}"

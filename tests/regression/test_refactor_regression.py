@@ -30,6 +30,15 @@ def test_extracted_definitions_match_pre_refactor_ast(module, key, methods):
     """Compare against frozen pre-extraction definitions, ignoring source lines."""
     expected = json.loads((FIXTURES / "refactor_reference.json").read_text())[key]
     tree = ast.parse(Path(module.__file__).read_text())
+    # The package migration moved this helper without altering its behavior.
+    # Normalize only the verified import relocation, not arbitrary AST changes.
+    if key == "collectors":
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.ImportFrom) and node.level == 0
+                    and node.module == "meshpay.network.mininet"
+                    and [(alias.name, alias.asname) for alias in node.names]
+                    == [("safe_node_cmd", None)]):
+                node.module = "meshpay.mininet_cmd"
     nodes = next(n for n in tree.body if isinstance(n, ast.ClassDef)).body if methods else tree.body
     # Gate 3 extends station_params; Wi-Fi 6 opt-in extends station_params + add_wireless_links.
     intentional = {"station_params", "add_wireless_links"} if key == "scenarios" else set()

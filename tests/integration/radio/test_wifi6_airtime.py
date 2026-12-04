@@ -957,3 +957,24 @@ def test_reference_reset_and_concurrent_abort_writes(tmp_path):
         list(pool.map(lambda msg: _atomic_write(target, msg), messages))
     assert target.read_text() in messages
     assert not list(tmp_path.glob(".abort.*.tmp"))
+
+
+def test_rendered_legacy_worker_helper_definitions_resolve(tmp_path):
+    """Compilation alone does not detect unresolved runtime annotations."""
+    import ast
+    from meshpay.experiments.radio.legacy import (
+        _HistoricalWireRouter, _render_mininet_worker_script,
+    )
+
+    source = _render_mininet_worker_script(tmp_path)
+    tree = ast.parse(source)
+    helper = next(node for node in tree.body
+                  if isinstance(node, ast.FunctionDef)
+                  and node.name == "_load_shared_bundles")
+    module = ast.Module(body=[helper], type_ignores=[])
+    namespace = {"_HistoricalWireRouter": _HistoricalWireRouter, "Bundle": Bundle}
+    exec(compile(module, "<rendered worker helper>", "exec",
+                 dont_inherit=True), namespace)
+    router = _HistoricalWireRouter("sta1", tmp_path / "store")
+    namespace["_load_shared_bundles"](router, 3)
+    assert router.store.ids() == {f"{i:024x}" for i in range(3)}
