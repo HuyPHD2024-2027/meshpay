@@ -429,6 +429,7 @@ class TCPExchangeMixin:
         if peer_node == self.node:
             return
         if not self._should_attempt_exchange(peer_node, peer_ip, peer_port, force=force):
+            self.record_event({"event": "exchange_skipped_admission", "peer": peer_node})
             return
 
         conn: Optional[socket.socket] = None
@@ -457,8 +458,11 @@ class TCPExchangeMixin:
                 radio_started_ns = time.monotonic_ns()
                 self.record_event({"event": "radio_exchange_started", "attempt_id": radio_attempt_id,
                                    "peer": peer_node, "started_ns": radio_started_ns})
+            self.record_event({"event": "exchange_attempt_started", "peer": peer_node})
             t_conn_start = time.perf_counter()
             conn, reader, writer = self._peer_session(peer_node, peer_ip, peer_port)
+            self.record_event({"event": "exchange_session_ready", "peer": peer_node,
+                               "session_acquisition_ms": (time.perf_counter() - t_conn_start) * 1000})
             continuous = os.environ.get("MESHPAY_DTN_CONTINUOUS_CONTACT", "0") == "1"
             contact_started = time.monotonic()
             round_index = 0
@@ -636,6 +640,9 @@ class TCPExchangeMixin:
                 self.record_event({"event": "radio_exchange_finished", "attempt_id": radio_attempt_id,
                     "peer": peer_node, "started_ns": radio_started_ns, "success": success,
                     "phase": phase, "duration_us": (time.monotonic_ns()-radio_started_ns)/1000})
+            if slot_acquired:
+                self.record_event({"event": "exchange_attempt_finished", "peer": peer_node,
+                                   "success": success, "phase": phase})
             if not success and conn is not None:
                 self._drop_peer_session(peer_node, peer_ip, peer_port)
             self._finish_exchange_attempt(
@@ -687,8 +694,13 @@ class TCPExchangeMixin:
                                "reason": "max_scheduled_workers_reached"})
             return False
 
+        scheduled_at = time.monotonic()
+        self.record_event({"event": "exchange_worker_scheduled", "peer": peer_node})
+
         def run() -> None:
             try:
+                self.record_event({"event": "exchange_worker_started", "peer": peer_node,
+                                   "dispatch_delay_ms": (time.monotonic() - scheduled_at) * 1000})
                 self.exchange_with_peer(peer_node, peer_ip, peer_port, force=force)
             finally:
                 with self._scheduled_mu:
