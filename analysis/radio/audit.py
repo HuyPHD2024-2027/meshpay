@@ -106,7 +106,7 @@ def main():
     axes[1].plot(x,[r['service_us']/1000 for r in rows],'s--',label='Radio service S')
     axes[1].set_ylabel('Time (ms)');axes[1].set_xlabel('Exchange');axes[1].legend(fontsize=8)
     fig.suptitle('Observed-sequence timing audit; no fitted timing coefficients',fontsize=11)
-    fig.tight_layout();fig.savefig(args.output/'mean_backoff_comparison.png',dpi=180);fig.savefig(args.output/'mean_backoff_comparison.pdf');plt.close(fig)
+    fig.tight_layout();fig.savefig(args.output/'mean_backoff_comparison.png',dpi=180);plt.close(fig)
     print(json.dumps(summary,indent=2))
 
 

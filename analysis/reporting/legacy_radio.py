@@ -16,9 +16,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-from experiments.paths import ROOT
+from experiments.paths import ROOT, FIGURES_ROOT
 RESULTS_DIR = ROOT / "results" / "btvn_ax5_density_epidemic" / "t"
-OUT_DIR = ROOT / "figures" / "campaign_t" / "wifi6_validation"
+OUT_DIR = FIGURES_ROOT / "campaign_t" / "wifi6_validation"
 
 # Single-link Wi-Fi 6 (ax5: 20 MHz, MCS 7, 86.0 Mb/s) exchange constants from wifi6_and_scheduling.tex
 WIFI6_EXCHANGE_MS_2NODE = 1.214
@@ -352,7 +352,7 @@ def main() -> int:
     global RESULTS_DIR, OUT_DIR
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root',type=Path,default=RESULTS_DIR)
-    parser.add_argument('--output-dir',type=Path,default=ROOT/'figures/report_slides/legacy_radio')
+    parser.add_argument('--output-dir',type=Path,default=FIGURES_ROOT / 'report_slides/legacy_radio')
     args=parser.parse_args()
     RESULTS_DIR=args.root
     OUT_DIR=args.output_dir

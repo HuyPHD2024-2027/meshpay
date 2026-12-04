@@ -71,7 +71,7 @@ def main():
         ax.errorbar([i-.08],[mean],yerr=[[mean-r['ci_low_us']],[r['ci_high_us']-mean]],fmt='o',color='#16638c',label='Measured (CI across seeds)' if i==0 else None)
         if r['predicted_mean_us'] is not None:ax.scatter([i+.08],[r['predicted_mean_us']],marker='x',color='#bc3b2a',label='Predicted' if i==0 else None)
     ax.set_xticks(range(len(rows)),[r['group'] for r in rows]);ax.set_ylabel('Mean modeled service S (µs)');ax.legend()
-    fig.tight_layout();fig.savefig(args.output/'prediction_errors.png',dpi=200);fig.savefig(args.output/'prediction_errors.pdf');plt.close(fig)
+    fig.tight_layout();fig.savefig(args.output/'prediction_errors.png',dpi=200);plt.close(fig)
 
 
 if __name__=='__main__':main()

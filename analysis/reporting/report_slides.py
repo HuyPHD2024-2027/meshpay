@@ -17,7 +17,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from experiments.paths import ROOT, SLIDES_ROOT
+from experiments.paths import ROOT, FIGURES_ROOT, SLIDES_ROOT
 
 from analysis.reporting.liveness import (
     apply_pub_style,
@@ -328,7 +328,7 @@ def update_c2_slides(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite-root", type=Path, default=ROOT / "results/btvn_suite_ax5")
-    parser.add_argument("--figures-dir", type=Path, default=ROOT / "figures/report_slides")
+    parser.add_argument("--figures-dir", type=Path, default=FIGURES_ROOT / "report_slides")
     parser.add_argument("--slides-dir", type=Path, default=DEFAULT_SLIDES_DIR)
     parser.add_argument("--wifi-mode", default="ax5")
     parser.add_argument("--allow-partial", action="store_true")

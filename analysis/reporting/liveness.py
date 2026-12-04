@@ -29,7 +29,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from experiments.paths import ROOT
+from experiments.paths import ROOT, FIGURES_ROOT
 
 from dtn.tracing import read_traces
 from analysis.reporting.common import PALETTE, bootstrap_interval, apply_pub_style, save_pub_fig, write_csv, _style_ax, _mean_ci
@@ -1615,7 +1615,7 @@ def generate_c2_packet_drop_table(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite-root", type=Path, default=ROOT / "results/btvn_suite")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "figures/report_slides")
+    parser.add_argument("--output-dir", type=Path, default=FIGURES_ROOT / "report_slides")
     parser.add_argument("--campaign-t-only", action="store_true",
                         help="Generate only the Campaign T dual-outcome figure and diagnostic tables")
     parser.add_argument("--vs-nodes-only", action="store_true",

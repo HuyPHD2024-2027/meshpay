@@ -27,3 +27,7 @@ Native fingerprints use stable logical input identities so moving identical C
 sources does not invalidate completed calibration. Python/runtime source hashes
 continue to record the changed layout. The implementation and evidence status
 must be reconsidered if native input bytes change.
+
+## Results layout
+
+New generated research figures are PNG only, under `results/figures/` or the owning run's `results/.../figures/`. Preserve numeric tables, provenance, reference PDFs and final compiled manuscripts/decks. Existing non-PNG publication inputs are retained under `results/legacy_publication_assets/` and keep their original hashes. Before publishing new radio PNGs, update external LaTeX panel references from `.pdf` to `.png` and archive the old PDF panels outside the active include directory. Do not alter archived run manifests. See [cleanup inventory](cleanup_inventory.md).

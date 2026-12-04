@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 import argparse
-from experiments.paths import ROOT
+from experiments.paths import ROOT, FIGURES_ROOT
 
 import glob
 import json
@@ -18,7 +18,7 @@ import numpy as np
 
 
 STRESS_DIR = ROOT / 'results/btvn_load_stress/stress'
-OUT_DIR = ROOT / 'figures/btvn_load_stress'
+OUT_DIR = FIGURES_ROOT / 'btvn_load_stress'
 
 
 def load_groups() -> dict[str, list[dict]]:
@@ -115,7 +115,7 @@ def main() -> int:
     global STRESS_DIR, OUT_DIR
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root',type=Path,default=STRESS_DIR)
-    parser.add_argument('--output-dir',type=Path,default=ROOT/'figures/paper_2026')
+    parser.add_argument('--output-dir',type=Path,default=FIGURES_ROOT / 'paper_2026')
     args=parser.parse_args()
     STRESS_DIR=args.root
     OUT_DIR=args.output_dir

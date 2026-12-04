@@ -13,9 +13,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from experiments.paths import ROOT
+from experiments.paths import ROOT, FIGURES_ROOT
 DATA = ROOT / "results/btvn_ax5_density_epidemic"
-OUT = ROOT / "figures/paper_2026/networking"
+OUT = FIGURES_ROOT / "paper_2026/networking"
 AUTH = (8, 16, 24)
 RATES = (0.5, 1, 2, 5)
 COLORS = ("#0072B2", "#D55E00", "#009E73", "#882255")

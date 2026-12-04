@@ -64,7 +64,7 @@ def main():
             ax.text(.5,.53,'New measurements unavailable',ha='center',fontsize=20)
             ax.text(.5,.32,'Awaiting authenticated root: calibration, then the 600-second mobile run.\nHistorical runs remain separate; no values have been substituted.',ha='center',fontsize=12)
             fig.tight_layout()
-            for ext in ('png','pdf'):fig.savefig(args.output/f'{name}.{ext}',dpi=180)
+            fig.savefig(args.output/f'{name}.png',dpi=180,bbox_inches='tight')
             plt.close(fig)
         (args.output/'status.json').write_text(json.dumps(dict(status='PENDING_ROOT_EXECUTION',run_valid=None),indent=2)+'\n')
         return
@@ -173,7 +173,7 @@ def main():
 
 def save(plt,fig,out,name):
     fig.tight_layout()
-    for ext in ('png','pdf'):fig.savefig(out/f'{name}.{ext}',dpi=180)
+    fig.savefig(out/f'{name}.png',dpi=180,bbox_inches='tight')
     plt.close(fig)
 
 def table_figure(plt,out,name,title,rows):

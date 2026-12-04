@@ -1,5 +1,5 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from experiments.paths import ROOT, FIGURES_ROOT
 """Reconcile focused-suite traces and render measured figures.
 
 Run with python3 -m analysis.payments.liveness after emulation.
@@ -165,7 +165,7 @@ def analyze(root, out):
     save(out/"time_to_quorum.csv", curves)
     for name, data in (("mobility", mobility), ("capacity", capacity), ("relay", pairs), ("time_to_quorum", curves)):
         if not data:
-            (out / f"{name}.pdf").unlink(missing_ok=True)
+            (out / f"{name}.png").unlink(missing_ok=True)
     render(out, mobility, capacity, pairs, curves)
     statuses = Counter(row["status"] for row in rows)
     notes = ["# Stress campaign findings", "", ", ".join(f"{n} {status.lower()}" for status, n in statuses.items()) + "."]
@@ -204,7 +204,7 @@ def render(out, mobility, capacity, pairs, curves):
 
     def finish(fig, name):
         fig.tight_layout()
-        fig.savefig(out/f"{name}.pdf", bbox_inches="tight")
+        fig.savefig(out/f"{name}.png", dpi=300, bbox_inches="tight")
         plt.close(fig)
 
     if mobility:
@@ -257,7 +257,7 @@ def render(out, mobility, capacity, pairs, curves):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=STRESS_ROOT)
-    parser.add_argument("--out", type=Path, default=ROOT / "figures/paper_2026")
+    parser.add_argument("--out", type=Path, default=FIGURES_ROOT / "paper_2026")
     args = parser.parse_args()
     analyze(args.root, args.out)
 

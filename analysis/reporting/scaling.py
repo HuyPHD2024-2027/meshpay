@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 import argparse
-from experiments.paths import ROOT
+from experiments.paths import ROOT, FIGURES_ROOT
 
 import os
 import json
@@ -17,7 +17,7 @@ import numpy as np
 
 
 RESULTS_DIR = ROOT / 'results/btvn_ax5_density_epidemic'
-OUT_DIR = ROOT / 'figures/btvn_ax5_density_epidemic'
+OUT_DIR = FIGURES_ROOT / 'btvn_ax5_density_epidemic'
 
 
 def load_campaign_t_runs() -> list[dict]:
@@ -400,7 +400,7 @@ def main() -> int:
     global RESULTS_DIR, OUT_DIR
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root',type=Path,default=RESULTS_DIR)
-    parser.add_argument('--output-dir',type=Path,default=ROOT/'figures/report_slides')
+    parser.add_argument('--output-dir',type=Path,default=FIGURES_ROOT / 'report_slides')
     args=parser.parse_args()
     RESULTS_DIR=args.root
     OUT_DIR=args.output_dir

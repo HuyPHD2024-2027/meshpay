@@ -279,7 +279,7 @@ for run_dir in ['002_c6_a4_r1000_rate10_mmesh_rtEpi_attPL_loss0p25']:
 ```bash
 python3 scripts/plot_loss_impact.py \
   logs/benchmarks/epidemic_loss_seed_21/summary.json \
-  -o figures/epidemic_loss/
+  -o results/figures/epidemic_loss/
 ```
 
 ---

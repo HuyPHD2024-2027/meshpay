@@ -44,7 +44,8 @@ See [INSTALL](INSTALL) for the underlying Mininet-WiFi environment.
 | `native/wmediumd/` | Custom radio implementation and patches |
 | `tests/` | Unit, integration and regression verification with preserved fixtures |
 | `results/` | Immutable raw run evidence and generated run catalog |
-| `figures/` | Canonical assets and supporting tables for current publications |
+| `results/figures/` | Canonical PNG assets and supporting tables for current publications |
+| `results/legacy_publication_assets/` | Frozen historical non-PNG publication inputs |
 | `docs/` | Current guidance, historical notes and reference PDFs |
 
 Mininet-WiFi infrastructure under `mn_wifi/`, `bin/`, `hostap/` and the upstream
@@ -62,5 +63,6 @@ consumers and evidence status for the current paper and both slide decks.
 
 A successful process, unit test or figure-integrity check does not establish a
 valid experiment. Preserve model revisions, exact run IDs, confirmation versus
-acceptance, run-end censoring and missing evidence. The detailed cleanup and
+acceptance, run-end censoring and missing evidence. The results layout and PNG-only policy are documented in [results/figures/README.md](results/figures/README.md).
+The detailed cleanup and
 recovery record is [refactor_audit.json](docs/reproducibility/refactor_audit.json).

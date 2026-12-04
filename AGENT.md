@@ -21,7 +21,7 @@ Current research tracks and publication assets are registered under `experiments
 - `attacks/`: packet loss, authority isolation, and valid targeted payment load.
 - `meshpay/benchmark/`: payment funnel, network metrics, and reports.
 - `analysis/`: radio, payment/network analysis and publication figures; `native/wmediumd/`: native radio sources and patches.
-- `logs/benchmarks/`: raw run artifacts; `figures/`: derived presentation artifacts.
+- `logs/benchmarks/`: raw run artifacts; `results/figures/`: derived presentation artifacts (PNG only; keep source tables and provenance).
 
 The payment lifecycle is:
 
