@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 
 from meshpay.experiments.benchmark.log_io import load_jsonl
+from meshpay.experiments.benchmark.quorum_diagnostics import quorum_diagnostics
 
 
 def percentile(values: List[float], p: float) -> Optional[float]:
@@ -804,8 +805,17 @@ def collect_payment_metrics(
         "confirmation_rate_by_run_end_percent"
     )
 
+    try:
+        state = json.loads((log_dir / "weighted_quorum_state.json").read_text(encoding="utf-8"))
+        snapshots = state.get("snapshots", {})
+    except (OSError, ValueError):
+        snapshots = {}
+    diagnostics = quorum_diagnostics(events, created_by_order, confirmed_by_order,
+                                     accepted_by_order, snapshots)
+
     return {
         "summary": summary,
+        "quorum_diagnostics": diagnostics,
         "latency_ms": {
             "time_to_quorum": latency_summary(
                 time_to_quorum_ms,
