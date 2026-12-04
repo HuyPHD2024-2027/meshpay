@@ -483,3 +483,45 @@ def test_effective_link_txpower_distinguishes_radio_v1_and_v2():
     sta = type("FakeNode", (), {"name": "sta1", "wintfs": {0: type("I", (), {"name": "sta1-wlan0", "txpower": 1})()}})()
     assert _effective_link_txpower(sta, "ax5", radio_model_version=1) == 7
     assert _effective_link_txpower(sta, "ax5", radio_model_version=2) == 20
+
+
+def test_continuous_contact_drains_more_than_one_batch(tmp_path, monkeypatch):
+    import socket
+    from meshpay.dtn.bundle import Bundle
+    from meshpay.dtn.routing.epidemic import EpidemicRouter
+
+    monkeypatch.setenv("MESHPAY_DTN_CONTINUOUS_CONTACT", "1")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    a = EpidemicRouter("a", tmp_path / "a", max_bundles_per_exchange=2)
+    b = EpidemicRouter("b", tmp_path / "b", exchange_port=port,
+                       max_bundles_per_exchange=2)
+    server = threading.Thread(target=b.tcp_server, daemon=True)
+    server.start()
+    try:
+        for _ in range(50):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                    break
+            except OSError:
+                time.sleep(0.02)
+        bundles = [Bundle.create("a", "b", {"x": i}) for i in range(5)]
+        reverse = [Bundle.create("b", "a", {"y": i}) for i in range(3)]
+        for bundle in bundles:
+            a.store.save(bundle)
+        for bundle in reverse:
+            b.store.save(bundle)
+        events = []
+        a.record_event = events.append
+        a.exchange_with_peer("b", "127.0.0.1", port, force=True)
+        assert all(b.store.has(bundle.bundle_id) for bundle in bundles)
+        assert all(a.store.has(bundle.bundle_id) for bundle in reverse)
+        rounds = [event for event in events if event["event"] == "exchange"]
+        assert len(rounds) >= 3
+        assert all(event["sent"] <= 2 for event in rounds)
+        assert sum(event["sent"] for event in rounds) == 5
+    finally:
+        a.running = b.running = False
+        a._drop_peer_session("b", "127.0.0.1", port)
+        server.join(timeout=2.0)
