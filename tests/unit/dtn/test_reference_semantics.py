@@ -81,6 +81,33 @@ class ReferenceSemanticsTest(unittest.TestCase):
         _, retained = store.retained_receipt([request.bundle_id, confirmation.bundle_id])
         self.assertEqual(retained, [confirmation.bundle_id])
 
+    def test_duplicate_admission_is_atomic(self):
+        store = BundleStore(self.root)
+        bundle = Bundle.create("a", "b", {"x": 1})
+        self.assertTrue(store.save(bundle))
+        self.assertFalse(store.save(bundle))
+        self.assertEqual(store.diagnostics["bundles_saved"], 1)
+
+    def test_trusted_superseded_receipt_is_not_custody(self):
+        with patch.dict("os.environ", {"MESHPAY_DTN_LEGACY_VACCINE_PRUNING": "1"}):
+            a = EpidemicRouter("a", self.root / "a")
+            b = EpidemicRouter("b", self.root / "b")
+        item = Bundle.create("a", "c", {"type": "transfer_order", "data": {"order_id": "1"}})
+        confirmation = Bundle.create("a", "b", {"type": "confirmation_order", "data": {"order_id": "1"}})
+        a.store.save(item)
+        b.store.save(confirmation)
+        self.assertFalse(b.store.save(item))
+        a._observe_peer_inventory("b", b._summary_message("a", *b.store.snapshot()))
+        retained, receipt = b._retained_batch_receipt({"bundles": [item.to_dict()]})
+        self.assertEqual(retained, [])
+        self.assertEqual(receipt["superseded_ids"], [item.bundle_id])
+        a._remember_peer_superseded("b", {item.bundle_id}, receipt)
+        known = a._observe_peer_inventory("b", b._summary_message("a", *b.store.snapshot()))
+        self.assertIn(item.bundle_id, known)
+        self.assertTrue(a.store.has(item.bundle_id))
+        a._observe_peer_inventory("b", {"epoch": "restart", "inventory_version": 0, "ids": [], "summary_complete": True})
+        self.assertNotIn(item.bundle_id, a._peer_superseded_ids.get("b", set()))
+
     def test_final_destination_not_relayed(self):
         r = EpidemicRouter("b", self.root)
         item = Bundle.create("a", "b", {"x": 1})
