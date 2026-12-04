@@ -1,16 +1,16 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 from dataclasses import replace
 import sys
 
 import pytest
 
-from dtn import config as dtn_config
-from dtn.router import DTNRouter
-from dtn.spray_and_wait import DEFAULT_INITIAL_COPIES
+from meshpay.dtn import config as dtn_config
+from meshpay.dtn.router import DTNRouter
+from meshpay.dtn.routing.spray_and_wait import DEFAULT_INITIAL_COPIES
 from examples import meshpay_benchmark as benchmark
-from meshpay.benchmark.normalized_config import resolve_legacy_transport
+from meshpay.experiments.benchmark.normalized_config import resolve_legacy_transport
 
 
 @pytest.mark.parametrize("medium,values,expected", [

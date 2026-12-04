@@ -1,10 +1,10 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 from types import SimpleNamespace
 import socket
 import pytest
-from analysis.radio.mean_backoff import attempt_us, predict
+from meshpay.models.radio.mean_backoff import attempt_us, predict
 
 
 def test_original_slide_four_txop_reference():
@@ -48,7 +48,7 @@ def test_wmediumd_power_update_waits_for_interface_registration(monkeypatch):
 
 
 def test_preflight_receiver_disables_nagle(monkeypatch):
-    from experiments.radio import worker
+    from meshpay.experiments.radio import worker
     listener=socket.socket();listener.bind(('127.0.0.1',0));listener.listen()
     client=socket.create_connection(listener.getsockname());server,_=listener.accept()
     observed=[]

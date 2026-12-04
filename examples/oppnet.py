@@ -29,7 +29,7 @@ from meshpay.cli.oppnet_cli import OppNetCLI
 
 
 EXAMPLES_DIR = Path(__file__).resolve().parent
-DTN_DIR = ROOT_DIR / "dtn"
+DTN_DIR = ROOT_DIR / 'meshpay/dtn/routing'
 DEFAULT_LOG_DIR = ROOT_DIR / "logs" / "examples" / "oppnet"
 
 ROUTER_FILES = {
@@ -306,7 +306,7 @@ def stop_dtn_routers(stations, processes) -> None:
             pass
 
     for sta in stations:
-        sta.cmd("pkill -f 'dtn/epidemic.py' || true")
+        sta.cmd("pkill -f 'meshpay/dtn/routing/epidemic.py' || true")
         sta.cmd("pkill -f 'epidemic.py' || true")
 
 

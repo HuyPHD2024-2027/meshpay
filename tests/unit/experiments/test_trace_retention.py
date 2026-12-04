@@ -1,12 +1,12 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import gzip
 import json
 
-from dtn.tracing import EventWriter, TraceContext
-from experiments.liveness.suite import _read_router_events, _read_router_events_status
-from experiments.common.storage import compact_failed_router_traces
+from meshpay.telemetry.tracing import EventWriter, TraceContext
+from meshpay.experiments.liveness.suite import _read_router_events, _read_router_events_status
+from meshpay.experiments.common.storage import compact_failed_router_traces
 
 
 def test_streamed_router_trace_remains_readable_for_metrics(tmp_path):

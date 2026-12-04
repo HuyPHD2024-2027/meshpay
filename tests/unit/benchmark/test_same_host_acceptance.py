@@ -1,7 +1,7 @@
 """A same-station transfer still needs verified recipient acceptance."""
 
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 from dataclasses import replace
 import threading
@@ -10,13 +10,13 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from meshpay.cli.meshpay_cli import MeshPayRuntime
-from meshpay.offline.crypto import sign_payload
-from meshpay.offline.nodes.client import Client
-from meshpay.offline.quorum import authority_vote_signing_dict
-from meshpay.offline.wallet import Wallet
-from meshpay.offline.weighted_quorum import WeightSnapshot
-from meshpay.types.common import TransactionStatus
-from meshpay.types.transaction import AuthorityVote, ConfirmationOrder, TransferOrder
+from meshpay.payments.crypto import sign_payload
+from meshpay.payments.nodes.client import Client
+from meshpay.payments.quorum import authority_vote_signing_dict
+from meshpay.payments.wallet import Wallet
+from meshpay.payments.weighted_quorum import WeightSnapshot
+from meshpay.payments.types.common import TransactionStatus
+from meshpay.payments.types.transaction import AuthorityVote, ConfirmationOrder, TransferOrder
 
 
 def local_certificate():

@@ -7,18 +7,18 @@ import sys
 import time
 from types import SimpleNamespace
 import pytest
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 
 @pytest.mark.parametrize('module,router_class',[
-    ('dtn.router','DTNRouter'),('dtn.epidemic','EpidemicRouter'),
-    ('dtn.spray_and_wait','SprayAndWaitRouter'),('dtn.prophet','ProphetRouter')])
+    ('meshpay.dtn.router','DTNRouter'),('meshpay.dtn.routing.epidemic','EpidemicRouter'),
+    ('meshpay.dtn.routing.spray_and_wait','SprayAndWaitRouter'),('meshpay.dtn.routing.prophet','ProphetRouter')])
 def test_policy_entrypoint_sigterm_closes_gzip_trace(tmp_path,module,router_class):
     # Exercise each real entrypoint with a minimal run loop; no wireless/root.
     script=tmp_path/'worker.py';trace=tmp_path/'router.jsonl.gz';ready=tmp_path/'ready'
     script.write_text('''import importlib,sys,time
 from pathlib import Path
-from dtn.tracing import EventWriter,TraceContext
+from meshpay.telemetry.tracing import EventWriter,TraceContext
 from types import SimpleNamespace
 module=importlib.import_module(sys.argv[1])
 class Stub:
@@ -108,7 +108,7 @@ Path({str(closed)!r}).write_text('closed')
 
 def test_radio_session_close_is_a_consistent_concurrent_observation_cutoff(tmp_path):
     import threading
-    from dtn.radio_trace import RadioSession
+    from meshpay.telemetry.radio_trace import RadioSession
     class Connection:
         def getsockname(self):return ('127.0.0.1',10001)
         def getpeername(self):return ('127.0.0.1',10002)

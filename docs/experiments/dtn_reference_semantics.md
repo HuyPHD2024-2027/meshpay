@@ -17,13 +17,13 @@ This experiment modifies the existing MeshPay DTN stack. It does not launch DTN7
 ```bash
 python3 -m unittest discover -s tests/unit/dtn -p test_reference_semantics.py -v
 python3 -m unittest discover -s tests/unit/radio -p test_pure_airtime.py -v
-python3 scripts/meshpay.py check all
+python3 -m meshpay check all
 ```
 
 Compare the baseline branch and this branch with identical routing mode, mobility seed, offered load, time windows, capacity and installed native binary. Run 16c/8a and 20c/8a, 2 tx/s, 360 s generation, 120 s settle, then repeat across seeds. Retain the native v2 trace and extract RF-only statistics with:
 
 ```bash
-python3 -m analysis.radio.pure_airtime RUN/radio_v2.jsonl.gz --output RUN/rf_only
+python3 -m meshpay.analysis.radio.pure_airtime RUN/radio_v2.jsonl.gz --output RUN/rf_only
 ```
 
 The standalone reference is 616 us data PPDU, 744 us RF including modeled responses, and 1214 us expected isolated MAC service. Live traffic can differ in aggregation, frame sizes, retries and contention.

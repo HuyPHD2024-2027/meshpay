@@ -25,13 +25,13 @@ from mn_wifi.net import Mininet_wifi
 from mn_wifi.wmediumdConnector import interference
 
 from meshpay.cli.meshpay_cli import MeshPayCLI, MeshPayRuntime
-from meshpay.offline.nodes.authority import Authority
-from meshpay.offline.nodes.client import Client
-from meshpay.offline.virtual_accounts import make_account_id
-from dtn import config as dtn_config
+from meshpay.payments.nodes.authority import Authority
+from meshpay.payments.nodes.client import Client
+from meshpay.payments.virtual_accounts import make_account_id
+from meshpay.dtn import config as dtn_config
 
 EXAMPLES_DIR = Path(__file__).resolve().parent
-DTN_DIR = ROOT_DIR / "dtn"
+DTN_DIR = ROOT_DIR / 'meshpay/dtn/routing'
 DEFAULT_LOG_DIR = ROOT_DIR / "logs" / "examples" / "meshpay_offline"
 
 ROUTER_FILES = {

@@ -1,12 +1,12 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 from concurrent.futures import ThreadPoolExecutor
 import json
 
 import pytest
 
-from dtn.tracing import EventWriter, TraceContext, read_traces
+from meshpay.telemetry.tracing import EventWriter, TraceContext, read_traces
 
 
 def test_append_trace_is_complete_under_concurrent_writers(tmp_path):

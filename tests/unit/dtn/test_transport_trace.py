@@ -1,14 +1,14 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import io
 import json
 
-from dtn.bundle import Bundle
-from dtn.epidemic import EpidemicRouter
-from dtn.router import _decode_message
-from dtn.spray_and_wait import DEFAULT_INITIAL_COPIES, SprayAndWaitRouter
-from dtn.tracing import read_traces
+from meshpay.dtn.bundle import Bundle
+from meshpay.dtn.routing.epidemic import EpidemicRouter
+from meshpay.dtn.router import _decode_message
+from meshpay.dtn.routing.spray_and_wait import DEFAULT_INITIAL_COPIES, SprayAndWaitRouter
+from meshpay.telemetry.tracing import read_traces
 
 
 def test_tracing_preserves_spray_copy_allocation_and_default_wire_message(tmp_path):

@@ -16,14 +16,14 @@ from uuid import UUID
 
 from mininet.log import error, info
 from mn_wifi.cli import CLI
-from dtn import config as dtn_config
-from meshpay.benchmark.payment_metrics import collect_payment_metrics
-from meshpay.offline.virtual_accounts import account_host
-from meshpay.mininet_cmd import safe_node_cmd, node_cmd_lock
+from meshpay.dtn import config as dtn_config
+from meshpay.experiments.benchmark.payment_metrics import collect_payment_metrics
+from meshpay.payments.virtual_accounts import account_host
+from meshpay.network.mininet import safe_node_cmd, node_cmd_lock
 
-from meshpay.offline.dtn_adapter import DTNAdapter
-from meshpay.offline.byzantine_nodes.safety_oracle import ByzantineSafetyOracle
-from meshpay.types.transaction import (
+from meshpay.payments.dtn_adapter import DTNAdapter
+from meshpay.payments.byzantine_nodes.safety_oracle import ByzantineSafetyOracle
+from meshpay.payments.types.transaction import (
     ConfirmationOrder,
     SignedTransferOrder,
     TransferOrder,
@@ -164,7 +164,7 @@ class MeshPayRuntime:
 
         self.trace = None
         if trace_dir is not None:
-            from meshpay.benchmark.protocol_trace import ProtocolTrace
+            from meshpay.telemetry.protocol_trace import ProtocolTrace
             roles = {node.name: "user" for node in self.clients}
             roles.update({node.name: "authority" for node in self.authorities})
             self.trace = ProtocolTrace(Path(trace_dir), scenario_id=trace_scenario_id,
@@ -173,7 +173,7 @@ class MeshPayRuntime:
                                                               if bool(getattr(node, "is_byzantine", False))])
         self.trace_state_collector = None
         if self.trace is not None:
-            from meshpay.benchmark.state_trace import NodeStateCollector
+            from meshpay.telemetry.state_trace import NodeStateCollector
             self.trace_state_collector = NodeStateCollector(self.nodes, Path(trace_dir), seed=trace_seed,
                                                           scenario_id=trace_scenario_id, roles=self.trace.roles,
                                                           interval=trace_sample_interval)
@@ -522,11 +522,11 @@ class MeshPayRuntime:
                 proc.wait(timeout=2.0)
 
         router_patterns = [
-            "dtn/epidemic.py",
+            "meshpay/dtn/routing/epidemic.py",
             "epidemic.py",
-            "dtn/spray_and_wait.py",
+            "meshpay/dtn/routing/spray_and_wait.py",
             "spray_and_wait.py",
-            "dtn/prophet.py",
+            "meshpay/dtn/routing/prophet.py",
             "prophet.py",
         ]
 
@@ -859,7 +859,7 @@ class MeshPayRuntime:
         bundle, and avoids inbox.jsonl file polling.
         """
 
-        from dtn.bundle import Bundle
+        from meshpay.dtn.bundle import Bundle
 
         src_node = self.net.get(src_name)
         payload = self.add_routing_hints(payload)
@@ -931,7 +931,7 @@ class MeshPayRuntime:
 
     def inject_payload_batch(self, src_name: str, dst_name: str, payloads: list[dict]) -> None:
         """Inject multiple logical payloads in one application-level bundle."""
-        from dtn.bundle import Bundle
+        from meshpay.dtn.bundle import Bundle
 
         if len(payloads) < 2:
             self.inject_payload(src_name, dst_name, payloads[0])

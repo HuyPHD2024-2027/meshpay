@@ -1,14 +1,14 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import threading
 import time
 import json
 from types import SimpleNamespace
 
-from dtn.router import DTNRouter
-from experiments.liveness.suite import BtvnCaseSpec, _cleanup_btvn_run, _read_router_events, build_campaign_specs
-from experiments.liveness.diagnostics import diagnostic_spec
+from meshpay.dtn.router import DTNRouter
+from meshpay.experiments.liveness.suite import BtvnCaseSpec, _cleanup_btvn_run, _read_router_events, build_campaign_specs
+from meshpay.experiments.liveness.diagnostics import diagnostic_spec
 
 
 class FakeConnection:
@@ -40,7 +40,7 @@ def test_slow_peer_connect_does_not_block_another_peer(tmp_path, monkeypatch):
             assert release.wait(2)
         return FakeConnection()
 
-    monkeypatch.setattr("dtn.router.socket.create_connection", connect)
+    monkeypatch.setattr("meshpay.dtn.router.socket.create_connection", connect)
     slow = threading.Thread(target=lambda: results.setdefault("slow", router._peer_session("slow", "10.0.0.1", 7)))
     slow.start()
     assert started.wait(1)
@@ -69,7 +69,7 @@ def test_same_peer_connection_race_keeps_one_session(tmp_path, monkeypatch):
         barrier.wait(timeout=2)
         return conn
 
-    monkeypatch.setattr("dtn.router.socket.create_connection", connect)
+    monkeypatch.setattr("meshpay.dtn.router.socket.create_connection", connect)
     workers = [threading.Thread(target=lambda: results.append(router._peer_session("b", "10.0.0.2", 7)))
                for _ in range(2)]
     for worker in workers:
@@ -91,7 +91,7 @@ def test_expired_adhoc_peer_is_removed_and_can_be_rediscovered(tmp_path, monkeyp
     router._adhoc_peer_last_seen.update({"old": 10.0, "fresh": 16.0})
     assert router._fresh_adhoc_peers(now=20.0) == {"fresh": "10.0.0.2"}
     assert events[0]["event"] == "adhoc_peer_expired"
-    monkeypatch.setattr("dtn.router.time.time", lambda: 21.0)
+    monkeypatch.setattr("meshpay.dtn.router.time.time", lambda: 21.0)
     monkeypatch.setattr(router, "_start_exchange_thread", lambda *_args, **_kwargs: True)
     router._handle_discovery_message({"type": "peer", "node": "old", "exchange_port": 7}, ("10.0.0.1", 1), None)
     assert router._fresh_adhoc_peers(now=21.0)["old"] == "10.0.0.1"
@@ -130,7 +130,7 @@ def test_push_rotates_direct_peers_before_relay_peers(tmp_path, monkeypatch):
     router = DTNRouter("a", tmp_path)
     seen = []
     clock = [1.0]
-    monkeypatch.setattr("dtn.router.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("meshpay.dtn.router.time.monotonic", lambda: clock[0])
     monkeypatch.setattr(router.store, "all", lambda: [SimpleNamespace(dst="b"), SimpleNamespace(dst="c")])
     monkeypatch.setattr(router, "_start_exchange_thread", lambda peer, *_args, **_kwargs: seen.append(peer))
     peers = {name: f"10.0.0.{i}" for i, name in enumerate(("b", "c", "d"), 1)}
@@ -173,7 +173,7 @@ def test_retention_compresses_router_traces_without_changing_campaigns(tmp_path,
     def cleanup(_run_dir, **kwargs):
         captured.update(kwargs)
 
-    monkeypatch.setattr("experiments.liveness.suite.cleanup_completed_run", cleanup)
+    monkeypatch.setattr("meshpay.experiments.liveness.suite.cleanup_completed_run", cleanup)
     spec = BtvnCaseSpec("test", "D", "test", clients=1, authorities=1)
     _cleanup_btvn_run(tmp_path, spec, retain_router_traces=True)
     assert "traces/router-sta1.jsonl" in captured["diagnostics"]
@@ -214,11 +214,11 @@ def test_retained_router_trace_is_readable_after_cleanup(tmp_path):
 def test_local_broadcast_addresses_omits_limited_broadcast_when_subnet_present(tmp_path, monkeypatch):
     router = DTNRouter("a", tmp_path)
     monkeypatch.setattr(
-        "dtn.router.subprocess.check_output",
+        "meshpay.dtn.router.subprocess.check_output",
         lambda *_args, **_kwargs: "3: a-wlan0    inet 10.0.0.1/8 brd 10.255.255.255 scope global a-wlan0\n",
     )
     assert router._local_broadcast_addresses() == ["10.255.255.255"]
-    monkeypatch.setattr("dtn.router.subprocess.check_output", lambda *_args, **_kwargs: "")
+    monkeypatch.setattr("meshpay.dtn.router.subprocess.check_output", lambda *_args, **_kwargs: "")
     assert router._local_broadcast_addresses() == ["255.255.255.255"]
 
 
@@ -269,7 +269,7 @@ def test_passive_beacon_verifies_bidirectionality_symmetry_and_empty_skip(tmp_pa
 
 
 def test_state_digest_skip_and_invalidation_lifecycle(tmp_path, monkeypatch):
-    from dtn.bundle import Bundle
+    from meshpay.dtn.bundle import Bundle
 
     router = DTNRouter("a", tmp_path / "router_a")
     started = []
@@ -320,12 +320,12 @@ def test_state_digest_skip_and_invalidation_lifecycle(tmp_path, monkeypatch):
 
 
 def test_push_enforces_symmetry_on_relays_but_allows_direct_destination(tmp_path, monkeypatch):
-    from dtn.bundle import Bundle
+    from meshpay.dtn.bundle import Bundle
 
     router = DTNRouter("z", tmp_path)
     seen = []
     clock = [1.0]
-    monkeypatch.setattr("dtn.router.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("meshpay.dtn.router.time.monotonic", lambda: clock[0])
     monkeypatch.setattr(router, "_start_exchange_thread", lambda peer, *_args, **_kwargs: seen.append(peer) or True)
 
     # Relay bundle destined for "auth9": "a" < "z", so relay peer "a" is skipped by symmetry.
@@ -341,7 +341,7 @@ def test_push_enforces_symmetry_on_relays_but_allows_direct_destination(tmp_path
 
 
 def test_prophet_router_disables_digest_skip(tmp_path):
-    from dtn.prophet import ProphetRouter
+    from meshpay.dtn.routing.prophet import ProphetRouter
 
     router = ProphetRouter("a", tmp_path)
     assert router._local_state_digest() is None
@@ -351,8 +351,8 @@ def test_prophet_router_disables_digest_skip(tmp_path):
 
 def test_loopback_spray_and_wait_exchange_converges_sync_digest(tmp_path):
     import socket
-    from dtn.bundle import Bundle
-    from dtn.spray_and_wait import SprayAndWaitRouter
+    from meshpay.dtn.bundle import Bundle
+    from meshpay.dtn.routing.spray_and_wait import SprayAndWaitRouter
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -478,7 +478,7 @@ def test_beacon_requires_unicast_probe_before_adding_unverified_peer(tmp_path, m
 
 
 def test_effective_link_txpower_distinguishes_radio_v1_and_v2():
-    from meshpay.benchmark.scenarios import _effective_link_txpower
+    from meshpay.experiments.benchmark.scenarios import _effective_link_txpower
 
     sta = type("FakeNode", (), {"name": "sta1", "wintfs": {0: type("I", (), {"name": "sta1-wlan0", "txpower": 1})()}})()
     assert _effective_link_txpower(sta, "ax5", radio_model_version=1) == 7

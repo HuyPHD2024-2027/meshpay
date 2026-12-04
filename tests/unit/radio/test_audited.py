@@ -1,11 +1,11 @@
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 import json
 import subprocess
 import sys
 from pathlib import Path
 import pytest
-from analysis.radio.audited import attempt,psdu_member,payload_psdu,ppdu_us,saturated
-from experiments.radio.calibration import matrix
+from meshpay.models.radio.audited import attempt,psdu_member,payload_psdu,ppdu_us,saturated
+from meshpay.experiments.radio.calibration import matrix
 ROOT=Path(ROOT)
 
 def test_padding_boundaries_and_symbol_arithmetic():
@@ -38,14 +38,14 @@ def test_matrix_has_exactly_three_nodes_and_all_isolated_seeds():
     assert any(c['distance_m']==25 for c in cases)
 
 def test_base_dry_run_matches_approved_configuration():
-    cfg=json.loads(subprocess.check_output([sys.executable,str(ROOT/'experiments/radio/base.py'),'--dry-run'],text=True))
+    cfg=json.loads(subprocess.check_output([sys.executable,str(ROOT/'meshpay/experiments/radio/base.py'),'--dry-run'],text=True))
     assert (cfg['clients'],cfg['authorities'],cfg['duration'],cfg['settle_time'],cfg['payment_rate'])==(20,8,540,60,2)
     assert cfg['wifi_mode']=='ax5' and cfg['medium']=='adhoc' and cfg['channel']==36
     assert cfg['routing']=='epidemic' and cfg['seed']==101
     assert cfg['min_velocity']==3 and cfg['max_velocity']==5
 
 def test_provenance_detects_source_drift(tmp_path):
-    from experiments.common.provenance import fingerprint
+    from meshpay.experiments.common.provenance import fingerprint
     source=tmp_path/'native';(source/'wmediumd').mkdir(parents=True)
     code=source/'wmediumd/per.c';code.write_text('configured MCS approximation\n')
     first=fingerprint(source)
@@ -94,7 +94,7 @@ def test_measured_export_pipeline_uses_instrumented_sources(tmp_path):
     assert json.loads((out/'status.json').read_text())['status']=='MEASURED'
 
 def test_mobile_gate_requires_all_heldout_seeds_and_accuracy():
-    from experiments.radio.base import preflight_gate
+    from meshpay.experiments.radio.base import preflight_gate
     report=dict(revision='ax5-audit-r3',source_fingerprint='fresh',timing_calibration_status='PASS',sample_role='heldout',
         primary_calibration_groups=[dict(phase=phase,seed=seed,exact=100,status='PASS',relative_mean_error=.01) for phase in ('two-node','three-node-low') for seed in range(101,106)])
     assert preflight_gate(report,'fresh')
@@ -108,8 +108,8 @@ def test_mobile_gate_requires_all_heldout_seeds_and_accuracy():
     assert not preflight_gate(report,'fresh')
 
 def test_radio_base_cleanup_preserves_raw_payment_reports(tmp_path,monkeypatch):
-    from experiments.liveness import suite
-    from experiments.radio.specification import SPEC
+    from meshpay.experiments.liveness import suite
+    from meshpay.experiments.radio.specification import SPEC
     from dataclasses import replace
     (tmp_path/'radio_provenance.json').write_text('{}')
     observed=[]

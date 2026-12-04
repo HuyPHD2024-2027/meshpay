@@ -1,5 +1,5 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import copy
 import gzip
@@ -9,9 +9,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from analysis.radio.model import predict
-from analysis.radio.attribution import reconstruct
-from dtn.radio_trace import makefiles
+from meshpay.models.radio.model import predict
+from meshpay.analysis.radio.attribution import reconstruct
+from meshpay.telemetry.radio_trace import makefiles
 
 ROOT=Path(ROOT)
 
@@ -35,7 +35,7 @@ def test_prediction_load_and_input_validation():
 def test_native_kernel(tmp_path):
     binary=tmp_path/'kernel'
     subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Wno-unused-parameter',
-        '-I',str(ROOT/'native/wmediumd'),str(ROOT/'tests/integration/native/contention_test.c'),'-lm','-o',str(binary)],check=True)
+        '-I',str(ROOT/'meshpay/network/wifi6/native'),str(ROOT/'tests/integration/native/contention_test.c'),'-lm','-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True,timeout=10)
 
 
@@ -126,8 +126,8 @@ def test_prediction_input_has_explicit_phy_and_retry_requirements():
 
 
 def test_versioned_benchmark_configuration_and_replay(tmp_path,monkeypatch):
-    from meshpay.benchmark.payment_config import MeshPayBenchmarkConfig
-    from meshpay.benchmark.run_artifacts import replay_command
+    from meshpay.experiments.benchmark.payment_config import MeshPayBenchmarkConfig
+    from meshpay.experiments.benchmark.run_artifacts import replay_command
     from examples import meshpay_benchmark as benchmark
     import sys
     monkeypatch.setattr(sys,"argv",["benchmark","--routing","epidemic"])

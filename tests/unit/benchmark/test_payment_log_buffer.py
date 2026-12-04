@@ -1,4 +1,4 @@
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 """Flushed payment events release memory while preserving log contents."""
 import json
 import threading
