@@ -11,7 +11,7 @@ from dataclasses import dataclass
 # The current wire protocol sends one bundle_batch per side,
 # so this value also bounds one application-level TCP message.
 # Raise carefully only after verifying there are no socket timeouts.
-DEFAULT_MAX_BUNDLES_PER_EXCHANGE: int = 32
+DEFAULT_MAX_BUNDLES_PER_EXCHANGE: int = 128
 
 # Approximate per-direction wire-size budget for one exchange cycle.  The
 # router always permits the first bundle so a single large logical batch can
@@ -40,27 +40,27 @@ DEFAULT_EXCHANGE_PORT: int = 46666
 # Discovery timing
 # ---------------------------------------------------------------------------
 
-DEFAULT_DISCOVERY_INTERVAL: float = 1.0
+DEFAULT_DISCOVERY_INTERVAL: float = 2.0
 
 # ---------------------------------------------------------------------------
 # Exchange cooldowns
 # ---------------------------------------------------------------------------
 
-DEFAULT_SUCCESS_COOLDOWN: float = 0.1
-DEFAULT_EMPTY_SYNC_COOLDOWN: float = 2.0
+DEFAULT_SUCCESS_COOLDOWN: float = 0.5
+DEFAULT_EMPTY_SYNC_COOLDOWN: float = 3.0
 
 # ---------------------------------------------------------------------------
 # TCP timeouts
 # ---------------------------------------------------------------------------
 
-DEFAULT_CONNECT_TIMEOUT: float = 1.0
-DEFAULT_SOCKET_TIMEOUT: float = 3.0
+DEFAULT_CONNECT_TIMEOUT: float = 3.0
+DEFAULT_SOCKET_TIMEOUT: float = 5.0
 
 # ---------------------------------------------------------------------------
 # Backoff / concurrency
 # ---------------------------------------------------------------------------
 
-DEFAULT_MAX_BACKOFF: float = 5.0
+DEFAULT_MAX_BACKOFF: float = 20.0
 
 # Keep moderate: Mininet-WiFi + Python daemons can become CPU/GIL-bound if each
 # node opens too many simultaneous contacts.
