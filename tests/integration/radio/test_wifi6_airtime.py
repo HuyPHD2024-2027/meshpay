@@ -1,5 +1,5 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import inspect
 import json
@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from analysis.radio.legacy import (
+from meshpay.models.radio.legacy import (
     WiFi6Params,
     bianchi_collision_prob,
     build_reference_messages,
@@ -21,9 +21,9 @@ from analysis.radio.legacy import (
     psdu_breakdown,
     txop_time_us,
 )
-from dtn.bundle import Bundle
-from dtn.epidemic import EpidemicRouter
-from dtn.router import _decode_message, _encode_message
+from meshpay.dtn.bundle import Bundle
+from meshpay.dtn.routing.epidemic import EpidemicRouter
+from meshpay.dtn.router import _decode_message, _encode_message
 from mn_wifi.devices import CustomRange
 
 
@@ -129,7 +129,7 @@ def test_custom_range_supports_wifi6_modes():
 
 def test_live_loopback_exchange_matches_wire_bytes_and_records_phase_timings(tmp_path, monkeypatch):
     monkeypatch.setenv("MESHPAY_WIRE_ENCODING", "compact_json")
-    from experiments.radio.legacy import _free_tcp_port, _wait_tcp_ready
+    from meshpay.experiments.radio.legacy import _free_tcp_port, _wait_tcp_ready
 
     p1, p2 = _free_tcp_port(), _free_tcp_port()
     r1 = EpidemicRouter("sta1", tmp_path / "sta1", exchange_port=p1, discovery_interval=60.0)
@@ -155,9 +155,31 @@ def test_live_loopback_exchange_matches_wire_bytes_and_records_phase_timings(tmp
 
         r1.exchange_with_peer("sta2", "127.0.0.1", p2, force=True)
         ev = next(e for e in reversed(r1.store.events) if e.get("event") == "exchange")
-        assert ev["sent"] == 3
+        # Production receipt-history protocol: the STO already has sta1 as
+        # its destination, so it must not be forwarded. The responder sends
+        # its seven shared bundles on a fresh contact; receipts acknowledge
+        # their actual retention. Do not compare this exchange with v1 sizes.
+        assert ev["sent"] == 2
         assert ev["wire_encoding"] == "compact_json"
-        assert ev["sent_bytes"] == refs["wire_bytes"]["summary_vector"] + refs["wire_bytes"]["mixed_batch"]
+        assert r2.store.has(refs["bundles"]["transfer_order"].bundle_id)
+        assert r2.store.has(refs["bundles"]["confirmation_order"].bundle_id)
+        assert not r2.store.has(refs["bundles"]["signed_transfer_order"].bundle_id)
+        receipt = {"epoch": r1._router_epoch, "inventory_version": 0}
+        summary = {
+            "type": "summary", "node": "sta1", **receipt,
+            "inventory_mode": "receipt_history_v1", "ids": [],
+            "store_count": 10, "summary_complete": False, "routing": {},
+        }
+        outgoing = {
+            "type": "bundle_batch",
+            "bundles": [refs["bundles"][key].to_dict() for key in
+                        ("transfer_order", "confirmation_order")],
+            "ack_ids": [f"{i:024x}" for i in range(7)],
+            "ack_inventory": receipt,
+        }
+        expected_bytes = sum(len(_encode_message(msg).encode("utf-8"))
+                             for msg in (summary, outgoing))
+        assert ev["sent_bytes"] == expected_bytes
         assert math.isfinite(ev["exchange_duration_ms"]) and ev["exchange_duration_ms"] > 0
         assert set(ev["phase_timings_ms"]) == {
             "connect_ms", "sv_send_ms", "sv_recv_ms", "batch_recv_ms", "batch_send_ms", "ack_recv_ms",
@@ -170,9 +192,9 @@ def test_live_loopback_exchange_matches_wire_bytes_and_records_phase_timings(tmp
 
 
 def test_wmediumd_per_prefix_resolves_signal_tables():
-    from meshpay.benchmark.wifi6_emulation import create_wifi6_network
+    from meshpay.network.wifi6.emulator import create_wifi6_network
     from mn_wifi.wmediumdConnector import WStarter
-    from experiments.radio.legacy import _render_mininet_worker_script
+    from meshpay.experiments.radio.legacy import _render_mininet_worker_script
 
     data_dir = Path(ROOT) / "mn_wifi" / "data"
     assert (data_dir / "signal_table_ieee80211ax").is_file()
@@ -190,7 +212,7 @@ def test_wmediumd_per_prefix_resolves_signal_tables():
 
 
 def test_update_slides_table_formats_loopback_and_mininet(tmp_path):
-    from experiments.radio.legacy import run_loopback_calibration, update_slides_table
+    from meshpay.experiments.radio.legacy import run_loopback_calibration, update_slides_table
 
     tex = tmp_path / "slides.tex"
     tex.write_text(
@@ -279,7 +301,7 @@ def test_hostapd_option_probe_and_config_fallback(monkeypatch):
 
 
 def test_update_slides_dual_tables_loopback_and_mininet(tmp_path):
-    from experiments.radio.legacy import run_loopback_calibration, update_slides_table
+    from meshpay.experiments.radio.legacy import run_loopback_calibration, update_slides_table
 
     tex = tmp_path / "dual_slides.tex"
     tex.write_text(
@@ -345,7 +367,7 @@ def test_update_slides_dual_tables_loopback_and_mininet(tmp_path):
 
 
 def test_update_slides_resolves_input_files(tmp_path):
-    from experiments.radio.legacy import run_loopback_calibration, update_slides_table
+    from meshpay.experiments.radio.legacy import run_loopback_calibration, update_slides_table
 
     main_tex = tmp_path / "main.tex"
     bg_tex = tmp_path / "background.tex"
@@ -366,7 +388,7 @@ def test_update_slides_resolves_input_files(tmp_path):
 
 
 def test_update_slides_radio_only_deck(tmp_path):
-    from experiments.radio.legacy import run_loopback_calibration, update_slides_table
+    from meshpay.experiments.radio.legacy import run_loopback_calibration, update_slides_table
 
     main_tex = tmp_path / "main.tex"
     background_tex = tmp_path / "background.tex"
@@ -422,7 +444,7 @@ def test_hostapd_configure_sets_mac_before_starting_hostapd_and_skips_matching_m
 
 
 def test_wifi6_emulation_avoids_hwsim_mac_collision_and_uses_targeted_freq_connect(monkeypatch):
-    import meshpay.benchmark.wifi6_emulation as w6
+    import meshpay.network.wifi6.emulator as w6
 
     src = inspect.getsource(w6.create_wifi6_network)
     assert "02:00:00:00:" not in src
@@ -471,7 +493,7 @@ def test_wifi6_emulation_avoids_hwsim_mac_collision_and_uses_targeted_freq_conne
 
 def test_tc_calibration_defaults_to_rate_only_without_netem_delay():
     from types import SimpleNamespace
-    from meshpay.benchmark.wifi6_emulation import apply_wifi6_tc_calibration
+    from meshpay.network.wifi6.emulator import apply_wifi6_tc_calibration
 
     cmds: list[str] = []
     node = SimpleNamespace(name="sta1", cmd=lambda c: cmds.append(c) or "")
@@ -488,7 +510,7 @@ def test_tc_calibration_defaults_to_rate_only_without_netem_delay():
 
 def test_pin_wifi6_bitrates_uses_5ghz_mcs7_with_fallback(monkeypatch):
     from types import SimpleNamespace
-    import meshpay.benchmark.wifi6_emulation as w6
+    import meshpay.network.wifi6.emulator as w6
 
     monkeypatch.setattr(w6, "hostapd_supports_80211ax", lambda: False)
     calls: dict[str, list[str]] = {"sta1": [], "sta2": []}
@@ -514,7 +536,7 @@ def test_pin_wifi6_bitrates_uses_5ghz_mcs7_with_fallback(monkeypatch):
 
 
 def test_serialized_exchange_time_scales_with_concurrent_clients():
-    from analysis.radio.legacy import serialized_exchange_time_us
+    from meshpay.models.radio.legacy import serialized_exchange_time_us
 
     p20 = WiFi6Params(band="5ghz", bw_mhz=20, mcs=7, nss=1)
     refs = build_reference_messages(summary_k=10, wire_encoding="compact_json")
@@ -548,7 +570,7 @@ def test_serialized_exchange_time_scales_with_concurrent_clients():
 
 
 def test_dtn_router_enables_tcp_nodelay_on_exchange_sockets():
-    from dtn.router import DTNRouter
+    from meshpay.dtn.router import DTNRouter
 
     helper_src = inspect.getsource(DTNRouter._enable_tcp_nodelay)
     peer_src = inspect.getsource(DTNRouter._peer_session)
@@ -565,7 +587,7 @@ def test_dtn_router_enables_tcp_nodelay_on_exchange_sockets():
 
 
 def test_worker_two_phase_synchronized_barrier_and_two_process_loopback():
-    from experiments.radio.legacy import (
+    from meshpay.experiments.radio.legacy import (
         _format_compare_table_rows,
         _render_mininet_worker_script,
         run_loopback_calibration,
@@ -581,6 +603,7 @@ def test_worker_two_phase_synchronized_barrier_and_two_process_loopback():
     lb = run_loopback_calibration(trials=2, summary_k=10)
     assert lb["n_tcp_acks"] == 0
     assert lb["loopback_harness"] == "two_process_persistent_tcp"
+    assert lb["wire_profile"] == "historical_summary_vector_fixture_v1"
     assert len(lb["cases"]) == 6
     for case in lb["cases"].values():
         assert case["wire_byte_error"] == 0
@@ -606,7 +629,7 @@ def test_worker_two_phase_synchronized_barrier_and_two_process_loopback():
 
 def test_wmediumd_wifi6_env_sets_and_restores(monkeypatch):
     import os
-    import meshpay.benchmark.wifi6_emulation as w6
+    import meshpay.network.wifi6.emulator as w6
 
     monkeypatch.setenv("WMEDIUMD_WIFI6_AX5", "0")
     monkeypatch.setenv("WMEDIUMD_WIFI6_BW_MHZ", "40")
@@ -651,7 +674,7 @@ def test_wifi6_emulator_patch_and_installer_present():
     import subprocess
 
     repo_root = Path(ROOT)
-    patch_file = repo_root / "native/wmediumd/patches/wmediumd_wifi6_ax5.patch"
+    patch_file = repo_root / "meshpay/network/wifi6/native/patches/wmediumd_wifi6_ax5.patch"
     installer = repo_root / "scripts/install_wifi6_emulator_stack.sh"
 
     assert patch_file.is_file()
@@ -683,7 +706,7 @@ def test_wifi6_emulator_patch_and_installer_present():
 
 
 def test_update_slides_table_updates_param_and_compare_blocks(tmp_path):
-    from experiments.radio.legacy import run_loopback_calibration, update_slides_table
+    from meshpay.experiments.radio.legacy import run_loopback_calibration, update_slides_table
 
     lb = run_loopback_calibration(trials=2, summary_k=10)
     tex = tmp_path / "full_slides.tex"
@@ -762,7 +785,7 @@ def test_update_slides_table_updates_param_and_compare_blocks(tmp_path):
 
 
 def test_summarize_wmediumd_frame_trace_and_airtime_slide_update(tmp_path):
-    from experiments.radio.legacy import (
+    from meshpay.experiments.radio.legacy import (
         _summarize_wmediumd_frame_trace,
         run_loopback_calibration,
         update_slides_table,
@@ -838,7 +861,7 @@ def test_summarize_wmediumd_frame_trace_and_airtime_slide_update(tmp_path):
 
 def test_ensure_5ghz_regdomain_root_and_nonroot(monkeypatch):
     import types
-    import meshpay.benchmark.wifi6_emulation as w6
+    import meshpay.network.wifi6.emulator as w6
 
     calls = []
     monkeypatch.setattr(w6.os, "geteuid", lambda: 1000)
@@ -873,7 +896,7 @@ def test_ensure_5ghz_regdomain_root_and_nonroot(monkeypatch):
 def test_verify_adhoc_ibss_joined_passes_and_fails_fast(monkeypatch):
     import types
     import pytest
-    import meshpay.benchmark.wifi6_emulation as w6
+    import meshpay.network.wifi6.emulator as w6
 
     class _FakeNode:
         def __init__(self, name, link_output):
@@ -906,3 +929,31 @@ def test_verify_adhoc_ibss_joined_passes_and_fails_fast(monkeypatch):
     ]
     with pytest.raises(RuntimeError, match="failed to join IBSS"):
         w6.verify_adhoc_ibss_joined(bad_nodes, timeout_s=0.05)
+
+
+def test_reference_reset_and_concurrent_abort_writes(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from meshpay.experiments.radio.legacy import (
+        _HistoricalWireRouter, _reset_reference_router, _atomic_write,
+    )
+    router = _HistoricalWireRouter("sta1", tmp_path / "store")
+    b = Bundle.create("sta1", "sta3", {"test": 1})
+    router.store.save(b)
+    router._peer_known_ids["sta2"] = {b.bundle_id}
+    router._peer_epochs["sta2"] = "previous"
+    router._peer_inventory_versions["sta2"] = 1
+    old_epoch = router._router_epoch
+    old_generation = router.store.remove_version
+    _reset_reference_router(router)
+    assert router.store.is_empty()
+    assert router.store.remove_version == old_generation + 1
+    assert router._router_epoch != old_epoch
+    assert not router._peer_known_ids
+    assert not router._peer_epochs
+    assert not router._peer_inventory_versions
+    target = tmp_path / "abort"
+    messages = [f"worker {i}" for i in range(32)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda msg: _atomic_write(target, msg), messages))
+    assert target.read_text() in messages
+    assert not list(tmp_path.glob(".abort.*.tmp"))

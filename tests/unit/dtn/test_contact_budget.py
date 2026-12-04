@@ -1,8 +1,8 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
-from dtn.bundle import Bundle
-from dtn.contact_budget import ContactBudget, ContactBudgetConfig
+from meshpay.dtn.bundle import Bundle
+from meshpay.dtn.contact_budget import ContactBudget, ContactBudgetConfig
 
 
 def _bundle(number: int) -> Bundle:

@@ -1,4 +1,4 @@
-from analysis.radio.run_validation import assess_outcome
+from meshpay.analysis.radio.run_validation import assess_outcome
 
 
 def timing():
@@ -27,7 +27,7 @@ def test_no_run_end_confirmation_or_missing_timing_still_fails():
     assert not report['checks']['payment_progress'] and not report['checks']['timing_valid']
 
 def test_failed_launch_with_missing_reports_gets_explicit_diagnostics(tmp_path):
-    from analysis.radio.run_validation import assess_run
+    from meshpay.analysis.radio.run_validation import assess_run
     report,attribution=assess_run(tmp_path,include_radio=False)
     assert not report['run_valid'] and attribution is None
     assert not report['checks']['required_reports_complete']

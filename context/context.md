@@ -8,7 +8,7 @@ The research has three connected layers:
 
 1. **Payment protocol:** `TransferOrder -> SignedTransferOrder -> ConfirmationOrder -> recipient acceptance`.
 2. **Opportunistic network:** Mininet-WiFi, DTN bundles, intermittent contacts, and Epidemic, Spray-and-Wait, or PRoPHET forwarding.
-3. **Security and resilience:** weighted-quorum safety, conditional liveness, Byzantine actors, and external communication attacks.
+3. **Security and resilience:** weighted-quorum safety, conditional liveness, Byzantine actors, and external communication meshpay.attacks.
 
 MeshPay is a research prototype. Its deterministic development signatures, run-scoped performance-weighted authority registry, emulated wireless network, and incomplete on-chain settlement must not be described as production deployment evidence.
 
@@ -16,11 +16,11 @@ MeshPay is a research prototype. Its deterministic development signatures, run-s
 
 The following documents are research inputs, not interchangeable evidence:
 
-- `docs/references/research-proposal.pdf`: original thesis motivation, opportunistic networking, blockchain integration, and federated reinforcement-learning direction.
-- `docs/references/historical-meshpay-draft.pdf`: historical MeshPay protocol/evaluation draft, including weighted voting and preliminary Byzantine-authority discussion.
-- `docs/references/blockchain-attacks.pdf`: communication-attack methodology covering load, failure, loss, stopping, and isolation attacks against blockchain systems.
-- `docs/references/fastpay.pdf`: FastPay protocol and Byzantine-fault model underpinning MeshPay's authority-based payment design.
-- `docs/references/phd-symposium-proposal.pdf`: MeshPay architecture, offline-payment motivation, and planned real-device validation.
+- Historical Git snapshot (`2eef050`): `docs/references/research-proposal.pdf`: original thesis motivation, opportunistic networking, blockchain integration, and federated reinforcement-learning direction.
+- Historical Git snapshot (`2eef050`): `docs/references/historical-meshpay-draft.pdf`: historical MeshPay protocol/evaluation draft, including weighted voting and preliminary Byzantine-authority discussion.
+- Historical Git snapshot (`2eef050`): `docs/references/blockchain-meshpay.attacks.pdf`: communication-attack methodology covering load, failure, loss, stopping, and isolation attacks against blockchain systems.
+- Historical Git snapshot (`2eef050`): `docs/references/fastpay.pdf`: FastPay protocol and Byzantine-fault model underpinning MeshPay's authority-based payment design.
+- Historical Git snapshot (`2eef050`): `docs/references/phd-symposium-proposal.pdf`: MeshPay architecture, offline-payment motivation, and planned real-device validation.
 - Repository source, tests, and raw benchmark artifacts are authoritative for what is currently implemented and measured.
 
 Claims in slides or papers must be traced to `benchmark_config.json`, `benchmark.json`, `payment.log`, `network_raw.jsonl`, `attack_metadata.json`, and the exact run directory. Figures without valid raw artifacts are drafts, not measured evidence.
@@ -95,7 +95,7 @@ Byzantine users do not contribute authority voting weight. Therefore, “more th
 
 ## Required Byzantine behavior architecture
 
-Place explicit Byzantine implementations under `meshpay/offline/byzantine_nodes/`. Keep `meshpay/offline/nodes/client.py` and `authority.py` as the honest reference implementations, adding only narrow extension hooks where necessary. Use composable profiles rather than scattered Byzantine conditionals in honest nodes:
+Place explicit Byzantine implementations under `meshpay/payments/byzantine_nodes/`. Keep `meshpay/payments/nodes/client.py` and `authority.py` as the honest reference implementations, adding only narrow extension hooks where necessary. Use composable profiles rather than scattered Byzantine conditionals in honest nodes:
 
 - `honest`: unchanged current behavior.
 - Authority profiles: `silent`, `selective_withhold`, `delay`, `equivocate`, `sign_invalid`, `stale_epoch`, and `corrupt_vote`.

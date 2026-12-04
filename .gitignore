@@ -17,30 +17,33 @@ doc/latex
 trunk
 .DS_Store
 .env
-meshpay/analysis/
 sflow-rt/*
 tmp/
 dummy_figures/
 dummy_logs/
 logs/
-figures/*/*.json
-figures/*/*.csv
-/results/
 
-# Byzantine publication generated and experiment-specific trees.
+# Byzantine experiment-specific trees.
 /context/byzantine/result/
 /configs/byzantine_publication/
 /configs/byzantine_publication_matrix/
 /configs/byzantine_scenarios/
 
-# Generated data placed beside Byzantine publication figures.
-/figures/byzantine_publication*/**/*.csv
-/figures/byzantine_publication*/**/*.json
 
-# Publication source tables/configuration are part of reproducible research.
-!/figures/paper_2026/**/*.csv
-!/figures/paper_2026/**/*.json
-!/figures/report_slides/**/*.csv
-!/figures/report_slides/**/*.json
-!/figures/wifi6_slides/**/*.csv
-!/figures/wifi6_slides/**/*.json
+
+# Generated run artifacts are local. Only curated publication assets are tracked.
+/results/*
+!/results/figures/
+/results/figures/*
+!/results/figures/README.md
+!/results/figures/paper_2026/
+!/results/figures/report_slides/
+!/results/figures/wifi6_slides/
+# Historical publication images are restored on demand, never tracked.
+/results/legacy_publication_assets/
+/results/figures/**/*.png
+# Preserve frozen legacy non-PNG publication inputs; do not generate new ones.
+/results/figures/**/*.pdf
+/results/figures/**/*.jpg
+/results/figures/**/*.jpeg
+*.egg-info/

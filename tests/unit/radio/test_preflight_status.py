@@ -1,10 +1,10 @@
 from __future__ import annotations
-from experiments.paths import ROOT
+from meshpay.paths import ROOT
 
 import json
 from pathlib import Path
 import pytest
-from experiments.radio.calibration import case_result, record_case, suite_result
+from meshpay.experiments.radio.calibration import case_result, record_case, suite_result
 
 
 def saved_workers(tmp_path,contenders=3,completed=10,offered=10):
@@ -51,7 +51,7 @@ def test_partially_completed_transport_cannot_produce_a_pass(tmp_path):
 
 
 def test_resume_preserves_matching_complete_artifacts(tmp_path,monkeypatch):
-    from experiments.radio.calibration import completed_report
+    from meshpay.experiments.radio.calibration import completed_report
     run=tmp_path/'saved';run.mkdir()
     manifest={'schema_version':2,'traffic':{'seed':101,'rate':100}}
     report={'schema_version':2,'exact_exchanges':0,'coverage':0}
@@ -66,7 +66,7 @@ def test_resume_preserves_matching_complete_artifacts(tmp_path,monkeypatch):
         completed_report(run,dict(manifest,traffic={'seed':102,'rate':100}))
     assert before=={str(p.relative_to(run)):p.read_bytes() for p in run.rglob('*') if p.is_file()}
     (run/'attribution.json').unlink()
-    from experiments.radio import calibration as run_preflight
+    from meshpay.experiments.radio import calibration as run_preflight
     monkeypatch.setattr(run_preflight,'analyze_case',lambda path:report)
     assert completed_report(run,manifest)==report
     assert (run/'radio_v2.jsonl.gz').read_bytes()==b'preserved-native-trace'
@@ -76,7 +76,7 @@ def test_resume_preserves_matching_complete_artifacts(tmp_path,monkeypatch):
 
 
 def test_owned_capture_stops_before_interface_teardown():
-    from experiments.radio.calibration import close_capture_and_network
+    from meshpay.experiments.radio.calibration import close_capture_and_network
     events=[]
     class Process:
         def poll(self):return None
@@ -89,7 +89,7 @@ def test_owned_capture_stops_before_interface_teardown():
 
 
 def test_capture_shutdown_failure_still_cleans_network():
-    from experiments.radio.calibration import close_capture_and_network
+    from meshpay.experiments.radio.calibration import close_capture_and_network
     events=[]
     class Process:
         def poll(self):return 1
@@ -103,8 +103,8 @@ def test_capture_shutdown_failure_still_cleans_network():
 
 def test_pending_native_trace_is_censored_without_inventing_exact_samples(tmp_path):
     import gzip
-    from experiments.radio.calibration import analyze_case
-    from analysis.radio.attribution import reconstruct,PendingFramesAtShutdown
+    from meshpay.experiments.radio.calibration import analyze_case
+    from meshpay.analysis.radio.attribution import reconstruct,PendingFramesAtShutdown
     run=tmp_path/'pending';run.mkdir();(run/'radio_sidecars').mkdir()
     native=[dict(event='header',clock='CLOCK_MONOTONIC',ndbps=1170),dict(event='end',pending=True)]
     side=[dict(event='session_open',session_id='s'),dict(event='message',direction='send',exchange_id='e'),

@@ -28,15 +28,15 @@ from mn_wifi.link import adhoc, mesh, wmediumd
 from mn_wifi.net import Mininet_wifi
 from mn_wifi.wmediumdConnector import interference
 
-from meshpay.benchmark.metrics import collect_metrics
-from meshpay.benchmark.report import write_reports
-from meshpay.benchmark.traffic import BenchmarkMessage, TrafficGenerator
+from meshpay.experiments.benchmark.metrics import collect_metrics
+from meshpay.experiments.benchmark.report import write_reports
+from meshpay.experiments.benchmark.traffic import BenchmarkMessage, TrafficGenerator
 
 
 DEFAULT_LOG_DIR = ROOT_DIR / "logs" / "benchmarks" / "oppnet"
 
 ROUTER_FILES = {
-    "epidemic": ROOT_DIR / "dtn" / "epidemic.py",
+    "epidemic": ROOT_DIR / 'meshpay/dtn/routing' / "epidemic.py",
 }
 
 
@@ -495,7 +495,7 @@ def stop_dtn_routers(stations, processes) -> None:
             pass
 
     for sta in stations:
-        sta.cmd("pkill -f 'dtn/epidemic.py' || true")
+        sta.cmd("pkill -f 'meshpay/dtn/routing/epidemic.py' || true")
         sta.cmd("pkill -f 'epidemic.py' || true")
 
 

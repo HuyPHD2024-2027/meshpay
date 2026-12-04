@@ -1,6 +1,6 @@
 """Radio extraction arithmetic and synthetic trace tests."""
 import unittest
-from analysis.radio.pure_airtime import extract, reference, union_ns, data_rf_ns
+from meshpay.analysis.radio.pure_airtime import extract, reference, union_ns, data_rf_ns
 
 class AirtimeTest(unittest.TestCase):
     def test_reference(self):
