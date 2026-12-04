@@ -48,5 +48,8 @@ def write_reports(report: Dict[str, Any], output_dir: str | Path) -> None:
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    diagnostics = report.get("payment_metrics", {}).get("quorum_diagnostics")
+    if diagnostics is not None:
+        write_json_report(diagnostics, output_dir / "quorum_diagnostics.json")
     write_json_report(report, output_dir / "benchmark.json")
     write_summary_csv(report, output_dir / "benchmark.csv")
