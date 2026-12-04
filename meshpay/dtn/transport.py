@@ -243,17 +243,20 @@ class TCPExchangeMixin:
 
                 local_bundles, local_ids = self.store.snapshot()
                 local_bundles = self._relay_visible_bundles(local_bundles, peer_node)
-                local_ids = {b.bundle_id for b in local_bundles}
+                # Advertise possession, not forwarding eligibility. Destination
+                # bundles are retained but must not be forwarded onward.
+                _, local_ids = self.store.snapshot()
                 bundles_for_peer = self._bounded_bundles(
                     self.select_bundles_for_peer(
                         peer_ids, peer_node, local_snapshot=local_bundles
                     )
                 )
 
-                sent_bytes += self._send(
+                summary_bytes = self._send(
                     writer,
                     self._summary_message(peer_node, local_bundles, local_ids),
                 )
+                sent_bytes += summary_bytes
                 sent_bytes += self._send(
                     writer,
                     self._bundles_to_batch(bundles_for_peer, peer_node),
@@ -311,6 +314,9 @@ class TCPExchangeMixin:
                     "local_id_count": len(local_ids),
                     "peer_id_count": len(peer_ids),
                     "persistent": True,
+                    "summary_tx_bytes": summary_bytes,
+                    "acknowledged_count": len(acknowledged),
+                    "unacknowledged_count": sent_count - len(acknowledged),
                     "store_diagnostics": dict(self.store.diagnostics),
                 })
 
@@ -470,11 +476,12 @@ class TCPExchangeMixin:
                 # 2. Send opening summary immediately (don't wait for server reply).
                 phase = "sv_send"
                 t_p0 = time.perf_counter()
-                sent_bytes += self._send(
+                summary_bytes = self._send(
                     writer,
                     {**self._summary_message(peer_node, local_bundles, local_ids),
                      **({"contact_continuation": True} if round_index else {})},
                 )
+                sent_bytes += summary_bytes
                 writer.flush()
                 t_p1 = time.perf_counter()
 
@@ -549,6 +556,9 @@ class TCPExchangeMixin:
                 self.record_event({
                     "event":          "exchange",
                     "contact_round": round_index + 1,
+                    "summary_tx_bytes": summary_bytes,
+                    "acknowledged_count": len(acknowledged),
+                    "unacknowledged_count": sent_count - len(acknowledged),
                     "peer":           peer_node,
                     "peer_ip":        peer_ip,
                     "peer_port":      peer_port,
