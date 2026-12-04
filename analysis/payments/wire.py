@@ -13,7 +13,7 @@ def predict_summary_vector_bytes(
     node_name: str = "sta1",
     wire_encoding: str = "compact_json",
 ) -> int:
-    """Exact wire byte count of ``DTNRouter._summary_message`` with *k* IDs."""
+    """Exact historical summary-vector fixture size with *k* IDs (not receipt-history framing)."""
     msg = {
         "type": "summary",
         "node": node_name,
