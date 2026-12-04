@@ -66,13 +66,28 @@ class ReferenceSemanticsTest(unittest.TestCase):
         r.store.save(item)
         self.assertEqual(r.select_bundles_for_peer(set(), "c"), [])
 
-    def test_summary_is_constant_size_not_bundle_inventory(self):
+    def test_summary_advertises_exact_inventory(self):
         r = EpidemicRouter("a", self.root)
         for i in range(5):
             r.store.save(Bundle.create("a", "c", {"x": i}))
         summary = r._summary_message("b", *r.store.snapshot())
-        self.assertEqual(summary["ids"], [])
+        self.assertEqual(summary["ids"], sorted(r.store.ids()))
+        self.assertTrue(summary["summary_complete"])
         self.assertEqual(summary["store_count"], 5)
+
+    def test_first_encounter_suppresses_shared_inventory(self):
+        a = EpidemicRouter("a", self.root / "a")
+        b = EpidemicRouter("b", self.root / "b")
+        for i in range(128):
+            bundle = Bundle.create("a", "c", {"x": i})
+            a.store.save(bundle)
+            b.store.save(bundle)
+        known = a._observe_peer_inventory("b", b._summary_message("a", *b.store.snapshot()))
+        self.assertEqual(len(known), 128)
+        self.assertEqual(a.select_bundles_for_peer(known, "b"), [])
+        missing = Bundle.create("a", "c", {"x": 128})
+        a.store.save(missing)
+        self.assertEqual(a.select_bundles_for_peer(known, "b"), [missing])
 
 
 if __name__ == "__main__":
