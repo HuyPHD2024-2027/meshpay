@@ -270,6 +270,7 @@ class TCPExchangeMixin:
                 sent_ids = {b.bundle_id for b in bundles_for_peer}
                 acknowledged = sorted(sent_ids.intersection(batch_data.get("ack_ids", [])))
                 self._remember_peer_has(peer_node, acknowledged, batch_data.get("ack_inventory"))
+                self._remember_peer_superseded(peer_node, sent_ids, batch_data.get("ack_inventory"))
                 if self.trace is not None:
                     self.trace.acknowledge(peer_node, batch_data.get("observation_ack_exchange_id"), acknowledged)
                 received_count = self._process_incoming_batch(batch_data, peer_node)
@@ -531,6 +532,7 @@ class TCPExchangeMixin:
                     raise ConnectionError(f"invalid exchange acknowledgement: {ack!r}")
                 acknowledged = sorted({b.bundle_id for b in bundles_for_peer}.intersection(ack.get("ids", [])))
                 self._remember_peer_has(peer_node, acknowledged, ack)
+                self._remember_peer_superseded(peer_node, {b.bundle_id for b in bundles_for_peer}, ack)
                 if self.trace is not None:
                     self.trace.acknowledge(peer_node, ack.get("observation_exchange_id"), acknowledged)
 
