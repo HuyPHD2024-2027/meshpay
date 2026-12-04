@@ -86,7 +86,8 @@ def test_measured_export_pipeline_uses_instrumented_sources(tmp_path):
     (pre/'preflight_summary.json').write_text(json.dumps(dict(cases=[dict(phase=phase,run=str(run)) for phase in ('two-node','three-node-low')])))
     out=tmp_path/'export'
     subprocess.run([sys.executable,str(ROOT/'meshpay/analysis/reporting/radio.py'),'--run',str(run),'--preflight',str(pre),'--output',str(out)],check=True)
-    assert len(list(out.glob('0*.png')))==6 and len(list(out.glob('0*.pdf')))==6
+    assert len(list(out.glob('0*.png')))==6
+    assert not list(out.glob('*.pdf')), 'New research figures must be PNG only'
     table=json.loads((out/'06_frame_attempts.json').read_text())
     assert next(r['value'] for r in table if r['metric']=='Logical frame attempts')==3
     assert next(r['value'] for r in table if r['metric']=='Unfinished frames')==0

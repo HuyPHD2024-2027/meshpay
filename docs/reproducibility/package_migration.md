@@ -33,3 +33,7 @@ sudo python3 -m meshpay install
 Run matched wireless and mobile smoke tests with the original configuration before merging. Do not equate import/path checks with protocol correctness. The newer local candidate mentioned in the earlier handoff remains unavailable on the remote. Integrate and verify it independently rather than assuming it is included here.
 
 The Mininet-WiFi fork and system submodules remain at required root locations (see third_party/README.md); a physical vendor relocation is deferred until installation and native-build compatibility are proven. The current modules have been grouped, not merged into monolithic replacements; consolidation of duplicated algorithms requires separate evidence-backed changes.
+
+## Calibration compatibility correction
+
+The historical `legacy-radio` calibration is explicitly tagged `historical_summary_vector_fixture_v1`. Its isolated synthetic router reproduces the original wire framing using a calibration-only adapter; it is not a new measurement of production receipt-history forwarding. The original 1.214 ms reference remains historical. Current production loopback tests verify its actual summary, retention receipts and final-destination filtering separately. Native calibration and production DTN behavior are unchanged. Trial reset uses the current inventory state, and unique per-writer temporary files prevent concurrent abort marker races. New figure-export tests enforce six PNGs and zero PDFs.

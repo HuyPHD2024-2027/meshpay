@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Calibrate and compare MeshPay Wi-Fi 6 (802.11ax) exchange times against the analytical model."""
+"""Historical summary-vector wire fixture for v1 Wi-Fi timing comparisons.
+
+This is not a measurement of the current production receipt-history protocol.
+Use radio-calibration and radio-run for current native trace validation.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +22,8 @@ import time
 from typing import Any
 
 from meshpay.paths import ROOT
+from meshpay.dtn.routing.epidemic import EpidemicRouter
+from uuid import uuid4
 
 from meshpay.models.radio.legacy import (
     WiFi6Params,
@@ -29,6 +35,77 @@ from meshpay.models.radio.legacy import (
     serialized_exchange_time_us,
     txop_time_us,
 )
+
+
+LEGACY_WIRE_PROFILE = "historical_summary_vector_fixture_v1"
+
+
+class _HistoricalWireRouter(EpidemicRouter):
+    """Calibration-only wire adapter; never registered as a production router.
+
+    Reproduce the historical reference's exact message framing over the current
+    TCP exchange engine. All trials use synthetic bundles and complete inventory
+    summaries, not the current receipt-history protocol.
+    """
+
+    def _summary_message(self, peer_node, local_bundles, local_ids):
+        return {
+            "type": "summary", "node": self.node, "epoch": self._router_epoch,
+            "ids": sorted(local_ids), "store_count": len(local_ids),
+            "summary_complete": True, "routing": self.summary_metadata(),
+        }
+
+    def _send(self, writer, msg):
+        # The old framing had neither retention generations nor ACK inventory.
+        # This adapter is deliberately restricted to the controlled fixture.
+        msg = dict(msg)
+        if msg.get("type") == "bundle_batch":
+            msg.pop("ack_inventory", None)
+        elif msg.get("type") == "exchange_ack":
+            msg.pop("epoch", None)
+            msg.pop("inventory_version", None)
+        return super()._send(writer, msg)
+
+
+def _reset_reference_router(r):
+    """Reset an isolated, barrier-synchronized fixture between trials.
+
+    Respect the inventory -> store lock order used by the current router.
+    Rotate the epoch because synthetic bundle IDs are reused between trials.
+    Do not reset counters or persistent TCP connections.
+    """
+    with r._inventory_mu:
+        with r.store._lock:
+            if r.store._bundles:
+                r.store._remove_version += 1
+            r.store._bundles.clear()
+            r.store._bundle_order_ids.clear()
+            r.store._confirmed_order_ids.clear()
+            r.store._delivered_ids.clear()
+            r.store.new_bundle_event.clear()
+            r._history_local_remove_version = r.store._remove_version
+        r._router_epoch = uuid4().hex
+        r._peer_known_ids.clear()
+        r._peer_epochs.clear()
+        r._peer_inventory_versions.clear()
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    # Each worker needs its own temporary file, including simultaneous aborts.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     prefix=f".{path.name}.", suffix=".tmp",
+                                     delete=False) as stream:
+        tmp = Path(stream.name)
+        try:
+            stream.write(text)
+            stream.flush()
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _free_tcp_port() -> int:
@@ -226,7 +303,7 @@ def _compute_phase_medians(phase_rows: list[dict[str, Any]] | None) -> dict[str,
 
 
 def run_loopback_calibration(trials: int = 10, summary_k: int = 10) -> dict[str, Any]:
-    """Measure live 2-process loopback DTN wire bytes and Python/OS overhead per class."""
+    """Measure the historical wire fixture over live 2-process loopback TCP."""
     params_20 = WiFi6Params(band="5ghz", bw_mhz=20, mcs=7, nss=1)
     params_40 = WiFi6Params(band="5ghz", bw_mhz=40, mcs=7, nss=1)
     refs = build_reference_messages(summary_k=summary_k, wire_encoding="compact_json")
@@ -286,6 +363,7 @@ def run_loopback_calibration(trials: int = 10, summary_k: int = 10) -> dict[str,
     _, p3 = bianchi_collision_prob(3)
     return {
         "mode": "loopback",
+        "wire_profile": LEGACY_WIRE_PROFILE,
         "wire_encoding": "compact_json",
         "n_tcp_acks": 0,
         "loopback_harness": "two_process_persistent_tcp",
@@ -324,7 +402,7 @@ from pathlib import Path
 os.environ["MESHPAY_WIRE_ENCODING"] = {wire_encoding!r}
 sys.path.insert(0, {str(ROOT)!r})
 
-from meshpay.dtn.routing.epidemic import EpidemicRouter
+from meshpay.experiments.radio.legacy import _HistoricalWireRouter, _reset_reference_router, _atomic_write
 from meshpay.dtn.bundle import Bundle
 from meshpay.models.radio.legacy import build_reference_messages
 
@@ -348,18 +426,6 @@ KINDS = (
 )
 
 
-def _reset_router_state(r: EpidemicRouter) -> None:
-    with r.store._lock:
-        r.store._bundles.clear()
-        r.store._bundle_order_ids.clear()
-        r.store._confirmed_order_ids.clear()
-        r.store._delivered_ids.clear()
-    with r._inventory_mu:
-        r._announced_local_ids.clear()
-        r._peer_known_ids.clear()
-        r._peer_epochs.clear()
-
-
 def _load_shared_bundles(r: EpidemicRouter, count: int) -> None:
     for i in range(count):
         b = Bundle.create("sta1", "sta3", {{"seq": i}}, ttl=120.0)
@@ -368,21 +434,21 @@ def _load_shared_bundles(r: EpidemicRouter, count: int) -> None:
 
 
 def _clone_for_role(b: Bundle, role_name: str) -> Bundle:
-    if role_name == "sta1":
-        return Bundle.from_dict(json.loads(json.dumps(b.to_dict())))
-    raw = json.dumps(b.to_dict()).replace(
-        "11111111-2222-4333-8444-55555555555",
-        "11111111-2222-4333-8444-66666666666",
-    )
-    d = json.loads(raw)
-    d["bundle_id"] = hashlib.sha256(f"{{role_name}}:{{d['bundle_id']}}".encode("utf-8")).hexdigest()[:24]
+    d = json.loads(json.dumps(b.to_dict()))
+    if role_name != "sta1":
+        raw = json.dumps(d).replace(
+            "11111111-2222-4333-8444-55555555555",
+            "11111111-2222-4333-8444-66666666666",
+        )
+        d = json.loads(raw)
+        d["bundle_id"] = hashlib.sha256(f"{{role_name}}:{{d['bundle_id']}}".encode("utf-8")).hexdigest()[:24]
+    # A relay fixture must not inject a bundle at its own final destination.
+    # sta4 is the same encoded length as sta1/sta3. The opaque payment payload
+    # stays unchanged: these are synthetic wire-size fixtures, not payments.
+    if d["dst"] == role_name:
+        d["dst"] = "sta4"
+        d["bundle_id"] = hashlib.sha256(f"relay:{{d['bundle_id']}}".encode("utf-8")).hexdigest()[:24]
     return Bundle.from_dict(d)
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    tmp = path.with_name(f".{{path.name}}.tmp")
-    tmp.write_text(text)
-    tmp.replace(path)
 
 
 def _wait_paths(paths: list[Path], timeout_s: float = 30.0) -> None:
@@ -408,7 +474,7 @@ def _wait_until_monotonic(target_s: float) -> None:
             time.sleep(rem - 0.0015)
 
 
-router = EpidemicRouter(
+router = _HistoricalWireRouter(
     role,
     {str(tmp_path)!r} + "/" + role,
     exchange_port=port,
@@ -446,7 +512,7 @@ try:
         for kind in KINDS:
             n_shared = k if kind == "summary_vector" else (max(0, k - 3) if kind == "full_exchange" else 0)
             for t in range(trials):
-                _reset_router_state(router)
+                _reset_reference_router(router)
                 trial_shared_ids.clear()
                 trial_shared_ids.update(f"{{i:024x}}" for i in range(n_shared))
                 _load_shared_bundles(router, n_shared)
@@ -474,7 +540,7 @@ try:
             phase_rows = []
             trial_windows = []
             for t in range(trials):
-                _reset_router_state(router)
+                _reset_reference_router(router)
                 _load_shared_bundles(router, n_shared)
                 if kind in ("transfer_order", "signed_transfer_order", "confirmation_order"):
                     router.store.save(_clone_for_role(refs["bundles"][kind], role))
@@ -494,7 +560,10 @@ try:
                 durs.append(ev["exchange_duration_ms"])
                 sent_b.append(ev["sent_bytes"])
                 recv_b.append(ev["received_bytes"])
-                sent_counts.append(ev.get("sent", 0))
+                expected_count = 0 if kind == "summary_vector" else (3 if kind in ("mixed_batch", "full_exchange") else 1)
+                if ev.get("sent") != expected_count:
+                    raise RuntimeError(f"{{kind}}: expected {{expected_count}} sent bundles, got {{ev.get('sent')}}")
+                sent_counts.append(ev["sent"])
                 if isinstance(ev.get("phase_timings_ms"), dict):
                     phase_rows.append(ev["phase_timings_ms"])
                 _atomic_write(work_dir / f"done_{{role}}_{{kind}}_{{t}}", "done")
@@ -836,6 +905,7 @@ def _run_mininet_pair_case(
             )
             result = {
                 "n_nodes": n_nodes,
+                "wire_profile": LEGACY_WIRE_PROFILE,
                 "topology": topology,
                 "wifi_mode": wifi_mode,
                 "bw_mhz": bw_mhz,
@@ -933,6 +1003,7 @@ def run_mininet_calibration(args: argparse.Namespace) -> dict[str, Any]:
     }
     return {
         "mode": "mininet",
+        "wire_profile": LEGACY_WIRE_PROFILE,
         "loopback": loopback,
         "mininet_2node": pair,
         "mininet_3node": triad,
