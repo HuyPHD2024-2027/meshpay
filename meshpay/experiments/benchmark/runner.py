@@ -1086,6 +1086,7 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
     stats_collector = None
     phase1_position_stop = threading.Event()
     phase1_position_thread = None
+    phase1_capture = None
 
     previous_env = _set_lightweight_dtn_metric_env()
     continuous_env = "MESHPAY_DTN_CONTINUOUS_CONTACT"
@@ -1096,6 +1097,10 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
     os.environ[vaccine_env] = "1" if config.legacy_vaccine_pruning else "0"
 
     try:
+        if trace_enabled and os.environ.get("MESHPAY_PHASE1_CAPTURE") == "1":
+            from meshpay.telemetry.tcp_diagnostics import HandshakeCapture
+            phase1_capture = HandshakeCapture(config.log_dir / "phase1_handshakes")
+            phase1_capture.start(nodes)
         runtime.start()
         if trace_enabled and os.environ.get("MESHPAY_PHASE1_DIAGNOSTICS") == "1":
             from meshpay.telemetry.tcp_diagnostics import sample_positions
@@ -1202,6 +1207,8 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
         if attack_controller is not None:
             attack_controller.cleanup()
 
+        if phase1_capture is not None:
+            phase1_capture.stop()
         runtime.stop()
         info("*** Stopping network\n")
         net.stop()
