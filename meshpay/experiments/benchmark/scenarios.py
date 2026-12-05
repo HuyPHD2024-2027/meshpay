@@ -23,11 +23,11 @@ from meshpay.payments.byzantine_nodes import ByzantineClient, ByzantineAuthority
 from meshpay.payments.virtual_accounts import make_account_id
 
 STATIC_TOPOLOGIES = ("line", "redundant_diamond", "redundant_diamond_close",
-                     "bridge", "sparse", "compact_grid_25", "compact_grid_28",
+                     "bridge", "sparse", "compact_grid_24", "compact_grid_25", "compact_grid_28",
                      "bridge_28", "redundant_bridge_28", "range_boundary", "c1_bridge_5")
 # Users that must exist for a preset's fixed user coordinates (None = any).
 STATIC_TOPOLOGY_CLIENTS = {"line": None, "redundant_diamond": 3, "redundant_diamond_close": 3,
-                           "bridge": 3, "sparse": None, "compact_grid_25": 21,
+                           "bridge": 3, "sparse": None, "compact_grid_24": 16, "compact_grid_25": 21,
                            "compact_grid_28": 20, "bridge_28": 20,
                            "redundant_bridge_28": 20, "range_boundary": 3,
                            "c1_bridge_5": 2}
@@ -47,6 +47,10 @@ def static_position(index: int, topology: str) -> tuple[float, float]:
 
     Index is the 1-based station index (users first, then authorities).
     """
+    if topology == "compact_grid_24":
+        if not 1 <= index <= 24:
+            raise ValueError("compact_grid_24 requires exactly 24 stations")
+        return 10 + 5 * ((index - 1) % 6), 10 + 5 * ((index - 1) // 6)
     if topology == "compact_grid_25":
         if not 1 <= index <= 25:
             raise ValueError("compact_grid_25 requires exactly 25 stations")
