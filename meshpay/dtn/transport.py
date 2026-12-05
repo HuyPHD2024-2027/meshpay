@@ -23,6 +23,7 @@ from meshpay.dtn.bundle import Bundle
 from meshpay.dtn.contact_budget import ContactBudget, ContactBudgetConfig
 from meshpay.dtn.store import BundleStore
 from meshpay.telemetry.observations import normalize_router_event
+from meshpay.telemetry.tcp_diagnostics import enabled as diag_enabled, observe as diag, snapshot as tcp_snapshot
 from meshpay.attacks.relay_policy import RelayFaultPolicy, RelayPolicyConfig, payload_kind
 
 
@@ -178,6 +179,8 @@ class TCPExchangeMixin:
                 })
                 conn.close()
                 continue
+            if diag_enabled(self):
+                diag(self, "inbound_admitted", socket_id=id(conn), peer_ip=addr[0])
             threading.Thread(
                 target=self._handle_incoming_exchange,
                 args=(conn, addr),
@@ -209,6 +212,8 @@ class TCPExchangeMixin:
             server → acknowledgement for client batch
         """
         peer_node: str | None = None
+        diagnostic = diag_enabled(self)
+        inbound_phase = "setup"
         try:
             self._enable_tcp_nodelay(conn)
             conn.settimeout(self.socket_timeout)
@@ -216,7 +221,13 @@ class TCPExchangeMixin:
             reader, writer = makefiles(conn, self.node, initiator=False)
             while self.running:
                 sent_bytes = received_bytes = 0
+                inbound_phase = "idle_or_summary"
+                if diagnostic:
+                    diag(self, "inbound_wait", socket_id=id(conn), peer=peer_node, peer_ip=addr[0])
                 request, n = self._recv(reader)
+                inbound_phase = "processing_summary"
+                if diagnostic:
+                    diag(self, "inbound_read", socket_id=id(conn), peer=peer_node, peer_ip=addr[0], message_type=request.get("type"), tcp_info=tcp_snapshot(conn))
                 received_bytes += n
                 if not request:
                     return
@@ -260,7 +271,9 @@ class TCPExchangeMixin:
                 )
                 writer.flush()
 
+                inbound_phase = "batch_recv"
                 batch_data, n = self._recv(reader)
+                inbound_phase = "batch_process"
                 received_bytes += n
                 if not batch_data:
                     return
@@ -279,6 +292,9 @@ class TCPExchangeMixin:
                     **({"observation_exchange_id": batch_data.get("observation_exchange_id")} if self.trace is not None else {}),
                 })
                 writer.flush()
+                inbound_phase = "completed"
+                if diagnostic:
+                    diag(self, "inbound_round_complete", socket_id=id(conn), peer=peer_node, peer_ip=addr[0], tcp_info=tcp_snapshot(conn))
 
                 sent_count = len(bundles_for_peer)
                 self.exchange_completed(
@@ -315,6 +331,8 @@ class TCPExchangeMixin:
                 })
 
         except socket.timeout as exc:
+            if diagnostic:
+                diag(self, "inbound_error", socket_id=id(conn), peer=peer_node, peer_ip=addr[0], phase=inbound_phase, error=repr(exc), tcp_info=tcp_snapshot(conn))
             if peer_node is not None:
                 self.record_event({
                     "event": "incoming_session_idle_closed",
@@ -328,6 +346,8 @@ class TCPExchangeMixin:
                     "error": repr(exc),
                 })
         except Exception as exc:
+            if diagnostic:
+                diag(self, "inbound_error", socket_id=id(conn), peer=peer_node, peer_ip=addr[0], phase=inbound_phase, error=repr(exc), tcp_info=tcp_snapshot(conn))
             if self._is_expected_contact_failure(exc):
                 self.record_event({
                     "event":   "incoming_contact_missed",
@@ -337,6 +357,8 @@ class TCPExchangeMixin:
             else:
                 self.log(f"incoming exchange error: {exc!r}")
         finally:
+            if diagnostic:
+                diag(self, "inbound_released", socket_id=id(conn), peer=peer_node, peer_ip=addr[0], phase=inbound_phase)
             radio_session = getattr(locals().get("reader"), "radio_session", None)
             if radio_session is not None:
                 radio_session.close()
@@ -362,12 +384,24 @@ class TCPExchangeMixin:
         with self._session_mu:
             existing = self._peer_sessions.get(key)
             if existing is not None:
+                if diag_enabled(self):
+                    diag(self, "session_reused", peer=peer_node, peer_ip=peer_ip, socket_id=id(existing[0]), tcp_info=tcp_snapshot(existing[0]))
                 return existing
         # Connecting may take seconds. Holding the global session lock here
         # serializes unrelated peers and occupies all outbound exchange slots.
         connect_begin_ns = time.monotonic_ns()
-        conn = socket.create_connection((peer_ip, peer_port), timeout=self.connect_timeout)
+        diagnostic = diag_enabled(self)
+        if diagnostic:
+            diag(self, "connect_start", peer=peer_node, peer_ip=peer_ip, begin_ns=connect_begin_ns)
+        try:
+            conn = socket.create_connection((peer_ip, peer_port), timeout=self.connect_timeout)
+        except Exception as exc:
+            if diagnostic:
+                diag(self, "connect_end", peer=peer_node, peer_ip=peer_ip, begin_ns=connect_begin_ns, end_ns=time.monotonic_ns(), success=False, error=repr(exc))
+            raise
         connect_end_ns = time.monotonic_ns()
+        if diagnostic:
+            diag(self, "connect_end", peer=peer_node, peer_ip=peer_ip, begin_ns=connect_begin_ns, end_ns=connect_end_ns, success=True, socket_id=id(conn), tcp_info=tcp_snapshot(conn))
         reader = writer = None
         try:
             self._enable_tcp_nodelay(conn)
@@ -399,6 +433,8 @@ class TCPExchangeMixin:
         if session is None:
             return
         conn, reader, writer = session
+        if diag_enabled(self):
+            diag(self, "session_dropped", peer=peer_node, peer_ip=peer_ip, socket_id=id(conn), tcp_info=tcp_snapshot(conn))
         for resource in (writer, reader, conn):
             try:
                 resource.close()
@@ -422,6 +458,7 @@ class TCPExchangeMixin:
         if peer_node == self.node:
             return
         if not self._should_attempt_exchange(peer_node, peer_ip, peer_port, force=force):
+            diag(self, "attempt_skipped", peer=peer_node, peer_ip=peer_ip, reason="active_or_backoff")
             return
 
         conn: Optional[socket.socket] = None
@@ -432,6 +469,9 @@ class TCPExchangeMixin:
         phase = "connect"
         radio_attempt_id = None
         radio_started_ns = None
+        diagnostic = diag_enabled(self)
+        diagnostic_id = uuid.uuid4().hex if diagnostic else None
+        diagnostic_start = time.monotonic_ns() if diagnostic else None
 
         try:
             slot_acquired = self._exchange_slots.acquire(blocking=False)
@@ -445,6 +485,8 @@ class TCPExchangeMixin:
                 })
                 return
 
+            if diagnostic:
+                diag(self, "attempt_admitted", attempt_id=diagnostic_id, peer=peer_node, peer_ip=peer_ip, begin_ns=diagnostic_start)
             if os.environ.get("MESHPAY_RADIO_SIDECAR_DIR"):
                 radio_attempt_id = uuid.uuid4().hex
                 radio_started_ns = time.monotonic_ns()
@@ -620,6 +662,8 @@ class TCPExchangeMixin:
                 self.log(f"exchange_failed peer={peer_node} ip={peer_ip} error={exc!r}")
 
         finally:
+            if diagnostic:
+                diag(self, "attempt_finished", attempt_id=diagnostic_id, peer=peer_node, peer_ip=peer_ip, begin_ns=diagnostic_start, end_ns=time.monotonic_ns(), admitted=slot_acquired, success=success, phase=phase, socket_id=id(conn) if conn is not None else None, tcp_info=tcp_snapshot(conn))
             if radio_attempt_id is not None:
                 self.record_event({"event": "radio_exchange_finished", "attempt_id": radio_attempt_id,
                     "peer": peer_node, "started_ns": radio_started_ns, "success": success,
@@ -675,7 +719,11 @@ class TCPExchangeMixin:
                                "reason": "max_scheduled_workers_reached"})
             return False
 
+        diagnostic = diag_enabled(self)
+        scheduled_ns = time.monotonic_ns() if diagnostic else None
         def run() -> None:
+            if diagnostic:
+                diag(self, "worker_started", peer=peer_node, peer_ip=peer_ip, scheduled_ns=scheduled_ns, started_ns=time.monotonic_ns())
             try:
                 self.exchange_with_peer(peer_node, peer_ip, peer_port, force=force)
             finally:
