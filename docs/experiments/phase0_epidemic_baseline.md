@@ -48,6 +48,12 @@ Regenerate consolidated reports from existing artifacts without starting Mininet
 python3 -m meshpay.experiments.benchmark.phase0 report --output-root results/phase0_full
 ```
 
+If the run directory is owned by root, write regenerated reports into a separate user-owned directory:
+
+```bash
+python3 -m meshpay.experiments.benchmark.phase0 report --output-root results/phase0_full --report-dir results/phase0_full_analysis
+```
+
 The native radio source directory and installed `wmediumd` must pass the existing fingerprint check. A run that fails this check is marked `FAILED`; no substitution of a different radio model occurs. These commands require root because Mininet-WiFi creates network namespaces and interfaces.
 
 ## Artifacts and interpretation
@@ -56,11 +62,11 @@ Each run contains `manifest.json` (exact command, Git revision, source hashes, s
 
 The campaign root contains `phase0_report.json`, `phase0_runs.csv`, `phase0_groups.json`, and `phase0_groups.csv`. The JSON preserves payment funnel counts, DTN/discovery event counts, failure phases, weighted quorum configuration and the full per-run Kaplan–Meier curve. CSV columns give scalar run and topology/rate summaries. `phase0_confirmation_rate.{png,pdf}` shows the mean across completed seeds with observed min/max bars; group files state how many seeds contributed. `phase0_seed20_quorum_cdf.{png,pdf}` plots 1 minus Kaplan–Meier survival by time since payment creation for the measured seed-20 cells, with censor counts in the legend. Figures are generated only when eligible measured runs exist. The mean confirmation latency in the scalar report is explicitly labeled **confirmed only**; an unconfirmed payment is right-censored at that run's observation end, not assigned a fabricated latency.
 
-`complete` means the process returned successfully, required files exist and key configuration fields match. `transport_positive` additionally requires at least one transfer delivered to an authority and at least one confirmation. A zero-confirmation run is still reported, but is not evidence that quorum weights are the bottleneck. Interface RX/TX rates, radio MAC retry counters and logical payment payload rates have separate fields and units.
+`complete` means the process returned successfully, required files exist and key configuration fields match. `workload_valid` checks the actual 120 s generation duration, expected payment count and submission failures. `latency_accounting_valid` reconciles Kaplan–Meier observations, confirmations and right-censored payments. `analysis_eligible` requires all three checks; only these runs contribute to group rates and figures. `transport_positive` requires at least one transfer delivered to an authority and at least one confirmation. A zero-confirmation run is still reported, but is not evidence that quorum weights are the bottleneck. Interface RX/TX rates, radio MAC retry counters and logical payment payload rates have separate fields and units.
 
 ## Current evidence and limitations
 
-No Phase 0 emulation run has been executed in this PR. The current host requires an interactive sudo password, so this document reports the reproducible campaign and its dry-run/test validation only; it reports no new confirmation rates or figures. Older run directories are useful context but are not incorporated as Phase 0 measurements because their code and configuration differ.
+The smoke cell, seed-20 sweep and full 50-cell campaign have been executed. See [the measured campaign report](phase0_campaign_results_2026-12-05.md) for run validity, observed rates, provenance and figure locations. Older run directories are useful context but are not incorporated as Phase 0 measurements because their code and configuration differ.
 
 The selected revision provides radio MAC counters and raw frame traces, broadcast beacon events, unicast probe events, router exchange/failure traces, payment funnel events, interface counters and weighted-quorum snapshots. It does **not** export per-socket `TCP_INFO` RTT/cwnd/window history, ARP resolution timing, effective per-station TX power, a synchronized geometric contact trace, or an exact packet capture joined to a directed exchange. Those fields are explicitly unavailable in each consolidated row. The existing `connect_timing` radio sidecar measures fresh userspace `connect()` wall time; it does not by itself separate ARP, SYN retransmission and scheduler delay. An idle persistent inbound session may occupy a slot in this revision; this campaign characterizes the reference and does not alter that behavior.
 

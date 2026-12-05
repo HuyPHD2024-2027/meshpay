@@ -53,7 +53,8 @@ def test_censoring_and_payment_funnel_use_observation_horizon(tmp_path):
     (run / "benchmark.json").write_text(json.dumps({
         "payment_metrics": {
             "summary": {"payments_created": 2, "payments_confirmed": 1,
-                        "payments_accepted": 0, "tx_bytes_per_second": 40},
+                        "payments_accepted": 0, "tx_bytes_per_second": 40,
+                        "payments_failed_to_submit": 0, "payments_skipped": 0},
             "latency_ms": {"time_to_quorum": {"avg": 1000, "p50": 1000, "p95": 1000}},
             "kaplan_meier_time_to_quorum": {
                 "events": 1, "censored": 1, "observations": 2,
@@ -61,11 +62,11 @@ def test_censoring_and_payment_funnel_use_observation_horizon(tmp_path):
                           {"time_s": 1, "survival_probability": .5},
                           {"time_s": 60, "survival_probability": .5}]},
         }, "network_metrics": {"summary": {"tx_bytes_per_second": 100}},
-        "timing": {"ended_at": 100}, "weighted_quorum": {
+        "timing": {"ended_at": 100, "traffic_duration_s": 120}, "weighted_quorum": {
             "epoch": 0, "weights": {f"auth{i}": 125000 for i in range(1, 9)}},
     }))
     (run / "payment.log").write_text(json.dumps({"event": "payment_payload_delivered",
-        "payload_type": "transfer_order", "is_authority": True, "order_id": "one"}) + "\n")
+        "payload_type": "transfer_order", "node": "auth1", "order_id": "one"}) + "\n")
     (run / "phase0_status.json").write_text('{"status":"COMPLETED","exit_code":0}')
     for name in ("network_raw.jsonl", "radio_provenance.json", "wmediumd_stats.json",
                  "radio_v2.jsonl.gz", "instrumentation_config.json"):
@@ -74,11 +75,27 @@ def test_censoring_and_payment_funnel_use_observation_horizon(tmp_path):
     (run / "traces/router-sta1.jsonl").write_text('{"event":"exchange"}\n')
     row = summarize_run(run, "static", 2.0, 20)
     assert row["complete"] and row["transport_positive"]
+    assert not row["analysis_eligible"]  # Two payments do not satisfy the 240-payment offered workload.
+    assert row["authority_delivered_order_count"] == 1
     assert row["quorum_censored"] == 1 and row["quorum_events"] == 1
     assert row["confirmation_rate"] == .5 and row["acceptance_rate"] == 0
     assert row["interface_tx_bytes_per_second"] == 100
     assert row["payment_payload_tx_bytes_per_second"] == 40
     rows = write_report(tmp_path, spec)
     assert sum(item["complete"] for item in rows) == 1
+    assert sum(item.get("analysis_eligible", False) for item in rows) == 0
+    group = next(item for item in json.loads((tmp_path / "phase0_groups.json").read_text())
+                 if item["topology"] == "static" and item["offered_tps"] == 2)
+    assert group["artifact_complete_seeds"] == 1
+    assert group["analysis_eligible_seeds"] == 0
+    assert group["confirmation_rate_mean"] is None
+    assert not (tmp_path / "phase0_confirmation_rate.pdf").exists()
+    benchmark = json.loads((run / "benchmark.json").read_text())
+    benchmark["payment_metrics"]["summary"]["payments_created"] = 240
+    benchmark["payment_metrics"]["kaplan_meier_time_to_quorum"]["observations"] = 240
+    benchmark["payment_metrics"]["kaplan_meier_time_to_quorum"]["censored"] = 239
+    (run / "benchmark.json").write_text(json.dumps(benchmark))
+    rows = write_report(tmp_path, spec)
+    assert sum(item.get("analysis_eligible", False) for item in rows) == 1
     assert (tmp_path / "phase0_confirmation_rate.pdf").is_file()
     assert (tmp_path / "phase0_seed20_quorum_cdf.pdf").is_file()

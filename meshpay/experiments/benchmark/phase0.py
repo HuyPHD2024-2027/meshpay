@@ -8,6 +8,7 @@ import csv
 import gzip
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import statistics
@@ -142,6 +143,24 @@ def _iter_jsonl(path: Path):
                 yield json.loads(line)
 
 
+def _iter_event_lines(path: Path):
+    """Read compact trace event names without decoding unrelated bundle records."""
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as stream:
+        for line in stream:
+            marker = '"event":"'
+            start = line.find(marker)
+            if start < 0:
+                # Older whitespace-formatted traces are still supported.
+                if line.strip():
+                    yield json.loads(line).get("event"), line
+                continue
+            start += len(marker)
+            end = line.find('"', start)
+            if end >= 0:
+                yield line[start:end], line
+
+
 def summarize_run(run_dir: Path, topology: str, rate: float, seed: int) -> dict[str, Any]:
     status = _read_json(run_dir / "phase0_status.json") or {}
     benchmark = _read_json(run_dir / "benchmark.json")
@@ -162,6 +181,10 @@ def summarize_run(run_dir: Path, topology: str, rate: float, seed: int) -> dict[
     }
     if benchmark is None or config is None:
         row["complete"] = False
+        row["workload_valid"] = False
+        row["latency_accounting_valid"] = False
+        row["analysis_eligible"] = False
+        row["transport_positive"] = False
         return row
     expected = {"routing": "epidemic", "medium": "adhoc", "clients": 16,
                 "authorities": 8, "radio_model_version": 2, "bw_mhz": 20,
@@ -196,36 +219,58 @@ def summarize_run(run_dir: Path, topology: str, rate: float, seed: int) -> dict[
                                                "actual_weights": quorum.get("weights")}
     funnel = Counter()
     authority_orders = set()
+    authority_nodes = {f"auth{i}" for i in range(1, int(config.get("authorities", 0)) + 1)}
     if (run_dir / "payment.log").is_file():
         for event in _iter_jsonl(run_dir / "payment.log"):
             name = event.get("event")
             funnel[name] += 1
-            if name == "payment_payload_delivered" and event.get("payload_type") == "transfer_order" and event.get("is_authority"):
+            if (name == "payment_payload_delivered"
+                    and event.get("payload_type") == "transfer_order"
+                    and event.get("node") in authority_nodes):
                 authority_orders.add(event.get("order_id"))
     transport = Counter()
     failure_phases = Counter()
+    watched = {"beacon_received", "unicast_probe_sent", "peer_reply_received",
+               "exchange", "contact_missed", "exchange_failed",
+               "exchange_deferred", "incoming_exchange_deferred", "incoming_exchange"}
     for path in sorted((run_dir / "traces").glob("router-*.jsonl*")):
-        for event in _iter_jsonl(path):
-            name = event.get("event")
-            if name in {"beacon_received", "unicast_probe_sent", "peer_reply_received",
-                        "exchange", "contact_missed", "exchange_failed",
-                        "exchange_deferred", "incoming_exchange_deferred", "incoming_exchange"}:
+        for name, line in _iter_event_lines(path):
+            if name in watched:
                 transport[name] += 1
             if name in {"contact_missed", "exchange_failed"}:
+                event = json.loads(line)
                 failure_phases[f"{name}:{event.get('phase', 'unknown')}"] += 1
     fresh_connect_ms = []
     tcp_sessions = 0
     for path in sorted((run_dir / "radio_sidecars").glob("*.jsonl.gz")):
-        for event in _iter_jsonl(path):
-            if event.get("event") == "session_open" and event.get("initiator"):
+        for name, line in _iter_event_lines(path):
+            if name == "session_open" and json.loads(line).get("initiator"):
                 tcp_sessions += 1
-            elif event.get("event") == "connect_timing":
+            elif name == "connect_timing":
+                event = json.loads(line)
                 fresh_connect_ms.append((event["end_ns"]-event["begin_ns"]) / 1e6)
     fresh_connect_ms.sort()
     created = summary.get("payments_created")
     confirmed = summary.get("payments_confirmed")
+    traffic_duration = benchmark.get("timing", {}).get("traffic_duration_s")
+    expected_created = math.ceil(rate * 120)
+    workload_valid = (isinstance(traffic_duration, (int, float))
+                      and abs(traffic_duration - 120) <= 1.2
+                      and created == expected_created
+                      and summary.get("payments_failed_to_submit") == 0
+                      and summary.get("payments_skipped") == 0)
+    latency_accounting_valid = (km.get("observations") == created
+                                and km.get("events") == confirmed
+                                and km.get("censored") == created - confirmed
+                                if isinstance(created, int) and isinstance(confirmed, int) else False)
+    complete = not row["missing_artifacts"] and not mismatches and status.get("status") == "COMPLETED"
     row.update({
-        "complete": not row["missing_artifacts"] and not mismatches and status.get("status") == "COMPLETED",
+        "complete": complete,
+        "workload_valid": workload_valid,
+        "latency_accounting_valid": latency_accounting_valid,
+        "analysis_eligible": complete and workload_valid and latency_accounting_valid,
+        "traffic_duration_s": traffic_duration,
+        "expected_payments_created": expected_created,
         "payments_created": created, "payments_confirmed": confirmed,
         "payments_accepted": summary.get("payments_accepted"),
         "confirmation_rate": confirmed / created if created else None,
@@ -260,21 +305,24 @@ def summarize_run(run_dir: Path, topology: str, rate: float, seed: int) -> dict[
     return row
 
 
-def write_report(output_root: Path, spec: dict, config_path: Path = SPEC) -> list[dict]:
-    output_root.mkdir(parents=True, exist_ok=True)
+def write_report(output_root: Path, spec: dict, config_path: Path = SPEC,
+                 report_dir: Path | None = None) -> list[dict]:
+    report_dir = report_dir or output_root
+    report_dir.mkdir(parents=True, exist_ok=True)
     rows = [summarize_run(output_root / run_id(t, r, s), t, r, s)
             for t in TOPOLOGIES for r in RATES for s in SEEDS]
-    (output_root / "phase0_report.json").write_text(json.dumps({
+    (report_dir / "phase0_report.json").write_text(json.dumps({
         "schema_version": 1, "baseline_id": spec["baseline_id"],
         "config_sha256": hashlib.sha256(config_path.read_bytes()).hexdigest(),
         "expected_run_count": len(rows), "completed_run_count": sum(x["complete"] for x in rows),
+        "analysis_eligible_run_count": sum(x.get("analysis_eligible", False) for x in rows),
         "transport_positive_run_count": sum(x.get("transport_positive", False) for x in rows),
         "runs": rows,
-        "note": "Missing and failed runs remain in the denominator of campaign completeness; scientific rates use only explicitly complete runs.",
+        "note": "Missing, failed and workload-invalid runs remain visible; scientific rates use only analysis-eligible runs.",
     }, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
     scalar = [{key: value for key, value in row.items() if not isinstance(value, (dict, list))}
               for row in rows]
-    with (output_root / "phase0_runs.csv").open("w", newline="", encoding="utf-8") as stream:
+    with (report_dir / "phase0_runs.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=sorted({key for row in scalar for key in row}))
         writer.writeheader()
         writer.writerows(scalar)
@@ -283,24 +331,26 @@ def write_report(output_root: Path, spec: dict, config_path: Path = SPEC) -> lis
         for rate in RATES:
             sample = [row for row in rows if row["topology"] == topology
                       and row["offered_tps"] == rate]
-            valid = [row for row in sample if row.get("complete")]
+            valid = [row for row in sample if row.get("analysis_eligible")]
             rates = [row["confirmation_rate"] for row in valid if row["confirmation_rate"] is not None]
             groups.append({"topology": topology, "offered_tps": rate,
-                           "planned_seeds": len(sample), "complete_seeds": len(valid),
+                           "planned_seeds": len(sample),
+                           "artifact_complete_seeds": sum(row.get("complete", False) for row in sample),
+                           "analysis_eligible_seeds": len(valid),
                            "transport_positive_seeds": sum(row.get("transport_positive", False) for row in valid),
                            "confirmation_rate_mean": statistics.mean(rates) if rates else None,
                            "confirmation_rate_min": min(rates) if rates else None,
                            "confirmation_rate_max": max(rates) if rates else None})
-    (output_root / "phase0_groups.json").write_text(json.dumps(groups, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    with (output_root / "phase0_groups.csv").open("w", newline="", encoding="utf-8") as stream:
+    (report_dir / "phase0_groups.json").write_text(json.dumps(groups, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    with (report_dir / "phase0_groups.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(groups[0]))
         writer.writeheader(); writer.writerows(groups)
-    write_figures(output_root, rows)
+    write_figures(report_dir, rows)
     return rows
 
 
 def write_figures(output_root: Path, rows: list[dict]) -> None:
-    complete = [row for row in rows if row.get("complete")]
+    complete = [row for row in rows if row.get("analysis_eligible")]
     if not complete:
         return
     import matplotlib
@@ -358,6 +408,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("action", choices=("plan", "run", "report"))
     parser.add_argument("--config", type=Path, default=SPEC)
     parser.add_argument("--output-root", type=Path, default=ROOT / "results/phase0_epidemic")
+    parser.add_argument("--report-dir", type=Path,
+                        help="Write reports here while reading immutable runs from --output-root.")
     parser.add_argument("--topologies", nargs="+", choices=TOPOLOGIES, default=list(TOPOLOGIES))
     parser.add_argument("--rates", nargs="+", type=float, default=list(RATES))
     parser.add_argument("--seeds", nargs="+", type=int, default=list(SEEDS))
@@ -366,9 +418,12 @@ def main(argv: list[str] | None = None) -> None:
     spec = load_spec(args.config)
     root = args.output_root.resolve()
     if args.action == "report":
-        rows = write_report(root, spec, args.config)
-        print(f"Report: {root / 'phase0_report.json'}; complete {sum(row['complete'] for row in rows)}/{len(rows)}")
+        destination = args.report_dir.resolve() if args.report_dir else root
+        rows = write_report(root, spec, args.config, destination)
+        print(f"Report: {destination / 'phase0_report.json'}; complete {sum(row['complete'] for row in rows)}/{len(rows)}")
         return
+    if args.report_dir is not None:
+        parser.error("--report-dir is only valid for the report action")
     requested = [(t, r, s) for t in args.topologies for r in args.rates for s in args.seeds]
     for t, r, s in requested:
         run_id(t, r, s)
