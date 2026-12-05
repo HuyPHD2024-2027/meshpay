@@ -10,9 +10,11 @@ import math
 import os
 from pathlib import Path
 import statistics
+import shutil
 import subprocess
 import time
 
+from meshpay.analysis.network.tcp_diagnostics import read_headers, native_syn_frames, correlate
 from meshpay.experiments.benchmark import phase0
 from meshpay.experiments.benchmark.run_artifacts import reserve_run, write_new_json
 from meshpay.paths import ROOT
@@ -46,6 +48,14 @@ def analyze_events(events, start, end):
     counts, failures, errors = Counter(), Counter(), Counter()
     connects, connect_ok, connect_fail, workers, success_ms, fail_ms = [], [], [], [], [], []
     phase_ms = defaultdict(list)
+    tcp_state = defaultdict(list)
+    ready = {}
+    retrans_deltas = []
+    connect_samples = []
+    pair_events = defaultdict(Counter)
+    attempt_pairs = {}
+    persistent_waiting = set()
+    persistent_at_refusal = []
     inbound, idle = {}, {}
     lifetimes, idle_windows = [], []
     admission_refusals, idle_at_refusal, occupied_at_refusal = 0, [], []
@@ -65,8 +75,11 @@ def analyze_events(events, start, end):
             inbound[key] = t
         elif name == "phase1_inbound_wait":
             idle[key] = t
+            if e.get("completed_rounds",0)>0:
+                persistent_waiting.add(key)
         elif name in {"phase1_inbound_read", "phase1_inbound_released"}:
             begin = idle.pop(key, None)
+            persistent_waiting.discard(key)
             if begin is not None and t >= start:
                 idle_windows.append(max(0, t-max(start, begin))*1000)
             if name == "phase1_inbound_released":
@@ -76,13 +89,33 @@ def analyze_events(events, start, end):
         if not inside:
             continue
         counts[name] += 1
+        if e.get("peer") and name in {"beacon_received","unicast_probe_sent","peer_reply_received",
+                "phase1_connect_end","phase1_attempt_finished","phase1_session_reused"}:
+            pair_events[(node,e["peer"])][name]+=1
+        info=e.get("tcp_info")
+        if isinstance(info,dict):
+            for field in ("rtt_us","rttvar_us","snd_cwnd_segments","unacked","lost","total_retrans"):
+                if isinstance(info.get(field),int):
+                    tcp_state[(name,field)].append(info[field])
+        attempt_key=(node,e.get("attempt_id"))
+        if name=="phase1_attempt_session_ready":
+            ready[attempt_key]=(e.get("socket_id"),info)
+        if name=="phase1_attempt_finished":
+            before=ready.pop(attempt_key,None)
+            if before and before[0]==e.get("socket_id") and isinstance(before[1],dict) and isinstance(info,dict):
+                a,b=before[1].get("total_retrans"),info.get("total_retrans")
+                if isinstance(a,int) and isinstance(b,int) and b>=a:
+                    retrans_deltas.append(b-a)
         if name == "incoming_exchange_deferred":
             admission_refusals += 1
             occupied_at_refusal.append(sum(k[0] == node for k in inbound))
             idle_at_refusal.append(sum(k[0] == node for k in idle))
+            persistent_at_refusal.append(sum(k[0]==node for k in persistent_waiting))
         if name == "phase1_connect_end":
             duration = (e["end_ns"]-e["begin_ns"])/1e6
             connects.append(duration)
+            connect_samples.append({k:e.get(k) for k in ("node","peer","peer_ip","peer_port","begin_ns","end_ns",
+                "begin_wall","end_wall","success","error","endpoints","tcp_info")}|{"duration_ms":duration})
             (connect_ok if e.get("success") else connect_fail).append(duration)
             if not e.get("success"):
                 errors["connect:"+str(e.get("error"))] += 1
@@ -107,12 +140,24 @@ def analyze_events(events, start, end):
                 if isinstance(ns,int) and isinstance(probes[k],int) and ns >= probes[k]:
                     probe_rtts.append((ns-probes[k])/1e6)
         elif name == "bundle_forward_attempted" and e.get("exchange_id"):
-            attempts.add((e["exchange_id"],e.get("bundle_id")))
+            batch_key=(e["exchange_id"],e.get("bundle_id"))
+            attempts.add(batch_key)
+            attempt_pairs[batch_key]=(node,e.get("peer"))
         elif name == "phase1_batch_receipt" and e.get("exchange_id"):
             receipts.update((e["exchange_id"], b) for b in e.get("retained_ids", []))
         elif name == "bundle_forward_succeeded" and e.get("exchange_id"):
             acknowledgements.add((e["exchange_id"],e.get("bundle_id")))
+    for batch_key,pair in attempt_pairs.items():
+        pair_events[pair]["bundle_attempts"]+=1
+        if batch_key in receipts:
+            pair_events[pair]["receiver_retained_matches"]+=1
+        if batch_key in acknowledgements:
+            pair_events[pair]["sender_ack_matches"]+=1
     return dict(events=dict(counts), connect_all_ms=distribution(connects),
+                connect_samples=connect_samples,
+                tcp_info_distributions={name+":"+field:distribution(v) for (name,field),v in tcp_state.items()},
+                attempt_tcp_total_retrans_delta=distribution(retrans_deltas),
+                per_directed_peer=[dict(node=n,peer=p,**dict(c)) for (n,p),c in pair_events.items()],
                 connect_success_ms=distribution(connect_ok), connect_failed_ms=distribution(connect_fail),
                 fresh_connect_success_fraction=ratio(len(connect_ok),len(connects)),
                 worker_dispatch_ms=distribution(workers), successful_attempt_ms=distribution(success_ms),
@@ -125,6 +170,7 @@ def analyze_events(events, start, end):
                 inbound_admission_refusals=admission_refusals,
                 inbound_observed_occupancy_at_refusal=distribution(occupied_at_refusal),
                 inbound_waiting_at_refusal=distribution(idle_at_refusal),
+                inbound_persistent_waiting_at_refusal=distribution(persistent_at_refusal),
                 probes_sent=len(probes), matched_probe_replies=len(matched),
                 observed_probe_reply_fraction=ratio(len(matched),len(probes)),
                 probe_reply_ms=distribution(probe_rtts),
@@ -136,7 +182,7 @@ def analyze_events(events, start, end):
 
 
 def router_events(run_dir):
-    # Merge ordered streams by event timestamp rather than loading all payloads.
+    # Read each router in trace order rather than loading all payloads.
     # Per-router lifecycle and probe events need only per-router order. Receiver
     # receipts are joined by global batch UUID independently of file order.
     for path in sorted((run_dir/"traces").glob("router-*.jsonl*")):
@@ -185,9 +231,7 @@ def geometry_summary(path, start, end, radius=30):
     seconds, pair_seconds, samples, incomplete = 0.,0.,0,0
     for row in phase0._iter_jsonl(path):
         t = row["time"]
-        if t > end:
-            break
-        if t >= start:
+        if start<=t<=end:
             samples += 1
             incomplete += len(row["positions"]) != 24
         if previous is not None:
@@ -196,6 +240,8 @@ def geometry_summary(path, start, end, radius=30):
                 p=list(previous["positions"].values())
                 pair_seconds += duration*sum(math.dist(a,b)<=radius for i,a in enumerate(p) for b in p[i+1:])
                 seconds += duration
+        if t>end:
+            break
         previous = row
     return dict(samples=samples,incomplete_samples=incomplete,covered_seconds=seconds,
                 nominal_pair_contact_seconds=pair_seconds,
@@ -208,11 +254,28 @@ def analyze(run_dir):
     timing=report["timing"]
     start,end=timing["started_at"],timing["ended_at"]
     out=analyze_events(router_events(run_dir),start,end)
+    capture_status,kernel_syn,arp=read_headers(run_dir/"phase1_handshakes")
+    flows=native_syn_frames(run_dir/"radio_v2.jsonl.gz")
+    correlate(out["connect_samples"],flows,capture_status,kernel_syn,arp)
+    samples=out["connect_samples"]
+    out["handshake_summary"]={
+        "kernel_capture_usable_nodes":sum(v.get("usable",False) for v in capture_status.values()),
+        "native_tuple_attributed":sum(c.get("native_syn") is not None for c in samples),
+        "native_syn_observed":sum(bool((c.get("native_syn") or {}).get("syn",{}).get("frame_ids")) for c in samples),
+        "native_repeated_syn_frame_ids":sum((c.get("native_syn") or {}).get("syn",{}).get("repeated_sequence_frame_ids",0) for c in samples),
+        "native_syn_mac_retry_attempts":sum((c.get("native_syn") or {}).get("syn",{}).get("mac_retry_attempts",0) for c in samples),
+        "arp_candidate_request_reply_ms":distribution([c["arp_candidate_request_reply_ms"] for c in samples
+                            if c.get("arp_candidate_request_reply_ms") is not None]),
+        "native_first_syn_enqueue_after_connect_ms":distribution([c["native_syn"]["first_syn_enqueue_after_connect_ms"]
+                            for c in samples if c.get("native_syn") and c["native_syn"]["first_syn_enqueue_after_connect_ms"] is not None]),
+        "capture_status":capture_status}
     out.update(run_id=run_dir.name, timing=timing,
                payment_summary=report["payment_metrics"]["summary"],
                quorum=quorum_summary(run_dir/"traces/payments.jsonl",start,end),
                geometry=geometry_summary(run_dir/"phase1_positions.jsonl",start,end),
-               limitations=["No exact ARP or SYN packet correlation yet; TCP_INFO is a socket snapshot, not a handshake packet trace.",
+               limitations=["Native SYN matching uses socket tuples or unique kernel SYN candidates and a monotonic window; unmatched is not proof of no traffic.",
+                            "ARP request/reply timing is a candidate observation, not a causal decomposition of connect time.",
+                            "TCP_INFO is a socket snapshot; total_retrans deltas are available only for matched attempts.",
                             "No effective per-station TX power observation.",
                             "No matched diagnostic-off run; compare Phase 0 descriptively, not as causal proof."])
     return out
@@ -224,12 +287,15 @@ def main():
     parser.add_argument("--cases",nargs="+",choices=tuple(CASES),default=list(CORE))
     parser.add_argument("--output-root",type=Path,required=True)
     parser.add_argument("--report-dir",type=Path)
+    parser.add_argument("--capture-handshakes",action="store_true",help="Optional filtered tcpdump ARP/SYN/RST headers in station namespaces")
     args=parser.parse_args()
     root=args.output_root.resolve()
     spec=phase0.load_spec()
     if args.action=="run":
         if os.geteuid()!=0 or not os.environ.get("WMEDIUMD_DIR"):
             raise SystemExit("Use sudo env WMEDIUMD_DIR=/absolute/path/to/wmediumd ...")
+        if args.capture_handshakes and not shutil.which("tcpdump"):
+            raise SystemExit("Install tcpdump or omit --capture-handshakes before running")
         if subprocess.check_output(["git","status","--porcelain"],cwd=ROOT,text=True).strip():
             raise SystemExit("Use a clean committed checkout for experiments")
     if args.action in {"run","plan"}:
@@ -241,7 +307,8 @@ def main():
                 import shlex
                 print(shlex.join(command))
                 continue
-            env=dict(os.environ,**phase0.ENV,MESHPAY_PHASE1_DIAGNOSTICS="1")
+            env=dict(os.environ,**phase0.ENV,MESHPAY_PHASE1_DIAGNOSTICS="1",
+                     MESHPAY_PHASE1_CAPTURE="1" if args.capture_handshakes else "0")
             reserve_run(target,phase0.resolved_config(command),root=ROOT,
                         baseline_id=spec["baseline_id"],command=command,purpose="phase1_tcp_diagnostics",
                         instrumentation={"phase1":True,"effective_relevant_environment":{
