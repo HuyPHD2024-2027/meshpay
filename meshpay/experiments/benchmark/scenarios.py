@@ -23,11 +23,11 @@ from meshpay.payments.byzantine_nodes import ByzantineClient, ByzantineAuthority
 from meshpay.payments.virtual_accounts import make_account_id
 
 STATIC_TOPOLOGIES = ("line", "redundant_diamond", "redundant_diamond_close",
-                     "bridge", "sparse", "compact_grid_25", "compact_grid_28",
+                     "bridge", "sparse", "compact_grid_24", "compact_grid_25", "compact_grid_28",
                      "bridge_28", "redundant_bridge_28", "range_boundary", "c1_bridge_5")
 # Users that must exist for a preset's fixed user coordinates (None = any).
 STATIC_TOPOLOGY_CLIENTS = {"line": None, "redundant_diamond": 3, "redundant_diamond_close": 3,
-                           "bridge": 3, "sparse": None, "compact_grid_25": 21,
+                           "bridge": 3, "sparse": None, "compact_grid_24": 16, "compact_grid_25": 21,
                            "compact_grid_28": 20, "bridge_28": 20,
                            "redundant_bridge_28": 20, "range_boundary": 3,
                            "c1_bridge_5": 2}
@@ -47,6 +47,11 @@ def static_position(index: int, topology: str) -> tuple[float, float]:
 
     Index is the 1-based station index (users first, then authorities).
     """
+    if topology == "compact_grid_24":
+        if not 1 <= index <= 24:
+            raise ValueError("compact_grid_24 requires exactly 24 stations")
+        # Six columns by four rows, 5 m apart; diameter is sqrt(25²+15²) m.
+        return 12 + 5 * ((index - 1) % 6), 12 + 5 * ((index - 1) // 6)
     if topology == "compact_grid_25":
         if not 1 <= index <= 25:
             raise ValueError("compact_grid_25 requires exactly 25 stations")
@@ -362,8 +367,6 @@ def create_wireless_network(config: MeshPayBenchmarkConfig, byzantine_metadata: 
         os.environ["WMEDIUMD_AGGREGATE_LIMIT"] = str(config.radio_aggregate_limit)
         os.environ["WMEDIUMD_RADIO_TRACE"] = str(Path(log_dir) / "radio_v2.jsonl.gz")
         os.environ["MESHPAY_RADIO_SIDECAR_DIR"] = str(Path(log_dir) / "radio_sidecars")
-        from meshpay.experiments.common.provenance import capture
-        capture(log_dir, config.to_dict())
     else:
         for name in ("WMEDIUMD_RADIO_TRACE", "MESHPAY_RADIO_SIDECAR_DIR"):
             os.environ.pop(name, None)
@@ -371,6 +374,11 @@ def create_wireless_network(config: MeshPayBenchmarkConfig, byzantine_metadata: 
     trace_file = Path(trace_file_env) if trace_file_env else None
 
     with wmediumd_wifi6_env(wifi_mode, bw_mhz=bw_mhz, trace_file=trace_file, stats_file=stats_file):
+        if radio_version == 2:
+            # Capture the effective bandwidth/MCS environment, not only the
+            # requested configuration before the context manager sets it.
+            from meshpay.experiments.common.provenance import capture
+            capture(log_dir, config.to_dict())
         info("*** Configuring nodes\n")
         net.configureNodes()
 

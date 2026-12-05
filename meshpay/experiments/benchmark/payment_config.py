@@ -172,6 +172,10 @@ class MeshPayBenchmarkConfig:
                 not self.no_mobility or self.clients != 2 or self.authorities != 3
                 or self.medium != "adhoc"):
             raise ValueError("c1_bridge_5 requires static ad-hoc mode, two clients and three authorities")
+        if self.static_topology == "compact_grid_24" and (
+                not self.no_mobility or self.clients != 16 or self.authorities != 8
+                or self.medium != "adhoc" or self.area_width < 42 or self.area_height < 32):
+            raise ValueError("compact_grid_24 requires static ad-hoc mode, 16 clients, 8 authorities and area >= 42 x 32 m")
         if self.static_topology == "compact_grid_25" and (
                 not self.no_mobility or self.clients != 21 or self.authorities != 4
                 or self.medium != "adhoc" or self.area_width < 120 or self.area_height < 120):
