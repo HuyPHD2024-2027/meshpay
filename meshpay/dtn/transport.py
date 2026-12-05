@@ -407,8 +407,10 @@ class TCPExchangeMixin:
             if exceptional:
                 return True
             if readable:
-                # A nonempty read is not proof of failure. Do not consume bytes.
-                return conn.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
+                # Python timeout-mode recv can wait despite MSG_DONTWAIT.
+                # Linux TCP_INFO exposes terminal states without reading bytes.
+                info = tcp_snapshot(conn)
+                return info is not None and info.get("state") in {7, 8, 9}
         except (BlockingIOError, InterruptedError):
             return False
         except (OSError, ValueError):
