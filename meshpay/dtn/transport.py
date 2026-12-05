@@ -23,7 +23,7 @@ from meshpay.dtn.bundle import Bundle
 from meshpay.dtn.contact_budget import ContactBudget, ContactBudgetConfig
 from meshpay.dtn.store import BundleStore
 from meshpay.telemetry.observations import normalize_router_event
-from meshpay.telemetry.tcp_diagnostics import enabled as diag_enabled, observe as diag, snapshot as tcp_snapshot
+from meshpay.telemetry.tcp_diagnostics import enabled as diag_enabled, observe as diag, snapshot as tcp_snapshot, socket_endpoints
 from meshpay.attacks.relay_policy import RelayFaultPolicy, RelayPolicyConfig, payload_kind
 
 
@@ -357,8 +357,6 @@ class TCPExchangeMixin:
             else:
                 self.log(f"incoming exchange error: {exc!r}")
         finally:
-            if diagnostic:
-                diag(self, "inbound_released", socket_id=id(conn), peer=peer_node, peer_ip=addr[0], phase=inbound_phase)
             radio_session = getattr(locals().get("reader"), "radio_session", None)
             if radio_session is not None:
                 radio_session.close()
@@ -370,6 +368,10 @@ class TCPExchangeMixin:
                 self._incoming_exchange_slots.release()
             except Exception:
                 pass
+            else:
+                if diagnostic:
+                    diag(self, "inbound_released", socket_id=id(conn), peer=peer_node,
+                         peer_ip=addr[0], phase=inbound_phase)
 
     @staticmethod
     def _is_expected_contact_failure(exc: Exception) -> bool:
@@ -383,16 +385,16 @@ class TCPExchangeMixin:
         key = (peer_node, peer_ip, peer_port)
         with self._session_mu:
             existing = self._peer_sessions.get(key)
-            if existing is not None:
-                if diag_enabled(self):
-                    diag(self, "session_reused", peer=peer_node, peer_ip=peer_ip, socket_id=id(existing[0]), tcp_info=tcp_snapshot(existing[0]))
-                return existing
+        if existing is not None:
+            if diag_enabled(self):
+                diag(self, "session_reused", peer=peer_node, peer_ip=peer_ip, socket_id=id(existing[0]), tcp_info=tcp_snapshot(existing[0]))
+            return existing
         # Connecting may take seconds. Holding the global session lock here
         # serializes unrelated peers and occupies all outbound exchange slots.
-        connect_begin_ns = time.monotonic_ns()
         diagnostic = diag_enabled(self)
         if diagnostic:
-            diag(self, "connect_start", peer=peer_node, peer_ip=peer_ip, begin_ns=connect_begin_ns)
+            diag(self, "connect_start", peer=peer_node, peer_ip=peer_ip)
+        connect_begin_ns = time.monotonic_ns()
         try:
             conn = socket.create_connection((peer_ip, peer_port), timeout=self.connect_timeout)
         except Exception as exc:
@@ -401,7 +403,7 @@ class TCPExchangeMixin:
             raise
         connect_end_ns = time.monotonic_ns()
         if diagnostic:
-            diag(self, "connect_end", peer=peer_node, peer_ip=peer_ip, begin_ns=connect_begin_ns, end_ns=connect_end_ns, success=True, socket_id=id(conn), tcp_info=tcp_snapshot(conn))
+            diag(self, "connect_end", peer=peer_node, peer_ip=peer_ip, begin_ns=connect_begin_ns, end_ns=connect_end_ns, success=True, socket_id=id(conn), tcp_info=tcp_snapshot(conn), endpoints=socket_endpoints(conn))
         reader = writer = None
         try:
             self._enable_tcp_nodelay(conn)
@@ -494,6 +496,9 @@ class TCPExchangeMixin:
                                    "peer": peer_node, "started_ns": radio_started_ns})
             t_conn_start = time.perf_counter()
             conn, reader, writer = self._peer_session(peer_node, peer_ip, peer_port)
+            if diagnostic:
+                diag(self, "attempt_session_ready", attempt_id=diagnostic_id, peer=peer_node,
+                     socket_id=id(conn), tcp_info=tcp_snapshot(conn), endpoints=socket_endpoints(conn))
             continuous = os.environ.get("MESHPAY_DTN_CONTINUOUS_CONTACT", "0") == "1"
             contact_started = time.monotonic()
             round_index = 0
