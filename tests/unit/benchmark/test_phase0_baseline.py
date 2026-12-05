@@ -38,6 +38,10 @@ def test_missing_runs_remain_visible_without_invented_measurements(tmp_path):
     assert not (tmp_path / "phase0_confirmation_rate.png").exists()
     report = json.loads((tmp_path / "phase0_report.json").read_text())
     assert report["expected_run_count"] == 50 and report["completed_run_count"] == 0
+    partial = tmp_path / "mobile_rate4_seed24"
+    partial.mkdir()
+    (partial / "manifest.json").write_text("{}")
+    assert summarize_run(partial, "mobile", 4.0, 24)["status"] == "INCOMPLETE"
 
 
 def test_censoring_and_payment_funnel_use_observation_horizon(tmp_path):

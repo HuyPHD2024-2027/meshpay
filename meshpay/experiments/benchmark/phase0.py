@@ -148,7 +148,8 @@ def summarize_run(run_dir: Path, topology: str, rate: float, seed: int) -> dict[
     config = _read_json(run_dir / "benchmark_config.json")
     row: dict[str, Any] = {
         "run_id": run_id(topology, rate, seed), "topology": topology,
-        "offered_tps": rate, "seed": seed, "status": status.get("status", "NOT_STARTED"),
+        "offered_tps": rate, "seed": seed,
+        "status": status.get("status", "INCOMPLETE" if (run_dir / "manifest.json").exists() else "NOT_STARTED"),
         "exit_code": status.get("exit_code"),
         "missing_artifacts": missing_artifacts(run_dir),
         "measurement_availability": {
