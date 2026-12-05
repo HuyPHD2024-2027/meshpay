@@ -38,11 +38,18 @@ def snapshot(conn):
         return None
 
 
+def socket_endpoints(conn):
+    try:
+        return [list(conn.getsockname()[:2]), list(conn.getpeername()[:2])]
+    except (OSError, AttributeError, TypeError):
+        return None
+
+
 def observe(router, event, **fields):
     if enabled(router):
         try:
             router.record_event(dict(event="phase1_" + event, observed_ns=time.monotonic_ns(), **fields))
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError, TypeError):
             # Diagnostics must not prevent normal exchange or resource cleanup.
             pass
 
