@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import tarfile
 import tempfile
 
@@ -94,6 +95,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("results"))
     parser.add_argument("--run", action="append", default=[], help="Explicit relative directory of a finished run; repeatable")
+    parser.add_argument("--execute", nargs=argparse.REMAINDER, help="Run a command with {result_dir} placeholder, then archive on successful completion")
     parser.add_argument("--apply", action="store_true", help="Create and verify archives")
     parser.add_argument("--remove-originals", action="store_true", help="Remove originals only after verification")
     args = parser.parse_args()
@@ -102,6 +104,21 @@ def main():
         parser.error("--remove-originals requires --apply")
     if not root.is_dir():
         parser.error("Results directory does not exist")
+    if args.execute is not None:
+        if len(args.run) != 1 or not args.execute or not any("{result_dir}" in a for a in args.execute):
+            parser.error("--execute requires one --run and a command containing {result_dir}")
+        target = root / args.run[0]
+        if target.resolve().parent != root or target.exists() or target.is_symlink() or target.with_name(target.name+".tar.gz").exists():
+            parser.error("Choose a fresh immediate child of --root")
+        command = [a.replace("{result_dir}", str(target)) for a in args.execute]
+        subprocess.run(command, check=True)
+        if not (target/"benchmark.json").is_file():
+            raise SystemExit("No benchmark.json; original results preserved")
+        report = json.loads((target/"benchmark.json").read_text())
+        if not isinstance(report, dict) or not {"payment_metrics","timing"} <= report.keys():
+            raise SystemExit("Invalid benchmark report; original results preserved")
+        print("Final result:", archive(target, remove=True))
+        return
     if args.run:
         selected = []
         for name in args.run:
