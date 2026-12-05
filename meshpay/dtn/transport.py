@@ -237,6 +237,9 @@ class TCPExchangeMixin:
                     return
 
                 peer_node = str(request["node"])
+                from meshpay.dtn.inventory_delta import stream_codec
+                codec = stream_codec(writer)
+                request = codec.decode(request)
                 peer_ids = self._observe_peer_inventory(peer_node, request)
                 if not request.get("contact_continuation"):
                     self.observe_peer_summary(peer_node, request)
@@ -254,7 +257,7 @@ class TCPExchangeMixin:
 
                 summary_bytes = self._send(
                     writer,
-                    self._summary_message(peer_node, local_bundles, local_ids),
+                    codec.encode(self._summary_message(peer_node, local_bundles, local_ids)),
                 )
                 sent_bytes += summary_bytes
                 sent_bytes += self._send(
@@ -463,6 +466,8 @@ class TCPExchangeMixin:
             conn, reader, writer = self._peer_session(peer_node, peer_ip, peer_port)
             self.record_event({"event": "exchange_session_ready", "peer": peer_node,
                                "session_acquisition_ms": (time.perf_counter() - t_conn_start) * 1000})
+            from meshpay.dtn.inventory_delta import stream_codec
+            codec = stream_codec(writer)
             continuous = os.environ.get("MESHPAY_DTN_CONTINUOUS_CONTACT", "0") == "1"
             contact_started = time.monotonic()
             round_index = 0
@@ -483,7 +488,7 @@ class TCPExchangeMixin:
                 t_p0 = time.perf_counter()
                 summary_bytes = self._send(
                     writer,
-                    {**self._summary_message(peer_node, local_bundles, local_ids),
+                    {**codec.encode(self._summary_message(peer_node, local_bundles, local_ids)),
                      **({"contact_continuation": True} if round_index else {})},
                 )
                 sent_bytes += summary_bytes
@@ -498,6 +503,7 @@ class TCPExchangeMixin:
                 if not response:
                     raise ConnectionError("peer closed persistent exchange session")
 
+                response = codec.decode(response)
                 peer_ids = self._observe_peer_inventory(peer_node, response)
                 if round_index == 0:
                     self.observe_peer_summary(peer_node, response)
