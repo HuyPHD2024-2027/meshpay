@@ -270,6 +270,7 @@ class ContactDiscoveryMixin:
                 "event": "discovery_request_received",
                 "peer": peer_node, "peer_ip": peer_ip,
                 "peer_port": peer_port, "nonce": nonce,
+                "unicast_probe": bool(message.get("unicast_probe")),
             })
             if message.get("unicast_probe") and self.discovery_mode == "adhoc":
                 now = time.time()
