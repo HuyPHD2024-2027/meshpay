@@ -47,3 +47,21 @@ def test_only_verified_campaign(tmp_path):
     assert completed_campaign(tmp_path)
     (tmp_path/"mobile2").mkdir()
     assert not completed_campaign(tmp_path)
+
+
+def test_summary_and_shrink(tmp_path):
+    from meshpay.experiments.benchmark.result_archive import summary_archive, shrink_archive
+    run=tmp_path/"run"
+    run.mkdir()
+    (run/"benchmark.json").write_text('{"result":1}')
+    (run/"radio_v2.jsonl.gz").write_bytes(b"raw")
+    full=archive(run)
+    reduced=shrink_archive(full)
+    assert full.exists()
+    with tarfile.open(reduced) as tar:
+        assert tar.getnames()==["run/benchmark.json"]
+    full.unlink()
+    final=summary_archive(run,remove=True)
+    assert not run.exists()
+    with tarfile.open(final) as tar:
+        assert tar.getnames()==["run/benchmark.json"]
