@@ -41,10 +41,22 @@ def test_actual_server_exchange_correlates_trace_acknowledgement(tmp_path):
     router = EpidemicRouter("a", tmp_path / "store", trace_file=path, trace_role="relay")
     bundle = Bundle.create("a", "b", {"opaque": "payload"})
     router.store.save(bundle)
-    writer = io.StringIO()
+    class CapturingWriter(io.StringIO):
+        captured = None
+
+        def close(self):
+            if not self.closed:
+                self.captured = self.getvalue()
+            super().close()
+
+    writer = CapturingWriter()
 
     class Reader:
         stage = 0
+        closed = False
+
+        def close(self):
+            self.closed = True
 
         def readline(self):
             self.stage += 1
@@ -57,13 +69,21 @@ def test_actual_server_exchange_correlates_trace_acknowledgement(tmp_path):
                                    "observation_exchange_id": "peer-observation"}) + "\n"
             return ""
 
-    class Connection:
-        def settimeout(self, value): pass
-        def makefile(self, mode): return Reader() if "r" in mode else writer
-        def close(self): pass
+    reader = Reader()
 
-    router._handle_incoming_exchange(Connection(), ("127.0.0.1", 1234))
-    messages = [_decode_message(line) for line in writer.getvalue().splitlines()]
+    class Connection:
+        closed = False
+
+        def settimeout(self, value): pass
+        def makefile(self, mode): return reader if "r" in mode else writer
+        def close(self): self.closed = True
+
+    conn = Connection()
+    assert router._incoming_exchange_slots.acquire(blocking=False)
+    router._handle_incoming_exchange(conn, ("127.0.0.1", 1234))
+    assert writer.closed and reader.closed and conn.closed
+    assert writer.captured is not None
+    messages = [_decode_message(line) for line in writer.captured.splitlines()]
     ack = next(message for message in messages if message.get("type") == "exchange_ack")
     assert ack["observation_exchange_id"] == "peer-observation"
     router.trace.writer.close()
