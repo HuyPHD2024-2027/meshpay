@@ -53,6 +53,16 @@ def test_missing_runs_remain_visible_without_invented_measurements(tmp_path):
     assert summarize_run(partial, "mobile", 4.0, 24)["status"] == "INCOMPLETE"
 
 
+def test_new_run_requires_pinned_execution_revision(tmp_path, monkeypatch):
+    monkeypatch.setattr(phase0.os, "geteuid", lambda: 0)
+    monkeypatch.setenv("WMEDIUMD_DIR", "/tmp/native-radio")
+    monkeypatch.setattr(phase0.subprocess, "check_output", lambda *_args, **_kwargs: "newer-reporting-commit\n")
+    with pytest.raises(SystemExit, match="requires pinned source revision"):
+        phase0.main(["run", "--topologies", "static", "--rates", "0.1",
+                     "--seeds", "20", "--output-root", str(tmp_path)])
+    assert not list(tmp_path.iterdir())
+
+
 def test_censoring_and_payment_funnel_use_observation_horizon(tmp_path, monkeypatch):
     run = tmp_path / "static_rate2_seed20"
     run.mkdir()

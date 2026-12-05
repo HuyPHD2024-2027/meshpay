@@ -18,7 +18,15 @@ The complete matrix is 2 topologies Ã— 5 offered rates (0.1, 0.5, 1, 2, 4 TPS) Ã
 
 ## Commands
 
-From the repository root, first inspect the exact commands without root:
+Use a clean checkout of the measured source revision for every **new run**. Reporting can use this PR branch, but its newer reporting-only commit is intentionally not an execution revision:
+
+```bash
+cd /home/huydq/PHD2024-2027/meshpay
+git worktree add --detach /tmp/meshpay-phase0-936c 936c221eea596a003ffa35a7ae8ec803d5a24128
+cd /tmp/meshpay-phase0-936c
+```
+
+From that checkout, inspect the exact command without root:
 
 ```bash
 python3 -m meshpay.experiments.benchmark.phase0 plan --topologies static --rates 0.1 --seeds 20
@@ -30,21 +38,22 @@ Run one smoke cell (the full reference duration and settings):
 sudo env WMEDIUMD_DIR=/home/huydq/PHD2024-2027/wmediumd python3 -m meshpay.experiments.benchmark.phase0 run --topologies static --rates 0.1 --seeds 20
 ```
 
-Run both topologies and all rates for seed 20 in a fresh root:
+Run both topologies and all rates for seed 20 in a fresh root (replace the output path if it already exists):
 
 ```bash
-sudo env WMEDIUMD_DIR=/home/huydq/PHD2024-2027/wmediumd python3 -m meshpay.experiments.benchmark.phase0 run --seeds 20 --output-root results/phase0_seed20
+sudo env WMEDIUMD_DIR=/home/huydq/PHD2024-2027/wmediumd python3 -m meshpay.experiments.benchmark.phase0 run --seeds 20 --output-root /home/huydq/PHD2024-2027/meshpay/results/phase0_seed20
 ```
 
 Run the complete matrix in another fresh root:
 
 ```bash
-sudo env WMEDIUMD_DIR=/home/huydq/PHD2024-2027/wmediumd python3 -m meshpay.experiments.benchmark.phase0 run --output-root results/phase0_full
+sudo env WMEDIUMD_DIR=/home/huydq/PHD2024-2027/wmediumd python3 -m meshpay.experiments.benchmark.phase0 run --output-root /home/huydq/PHD2024-2027/meshpay/results/phase0_full
 ```
 
-Regenerate consolidated reports from existing artifacts without starting Mininet:
+Return to the PR checkout to regenerate consolidated reports from existing artifacts without starting Mininet:
 
 ```bash
+cd /home/huydq/PHD2024-2027/meshpay
 python3 -m meshpay.experiments.benchmark.phase0 report --output-root results/phase0_full
 ```
 

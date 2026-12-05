@@ -67,7 +67,7 @@ The 50-cell selected baseline supports Phase 1 diagnosis of contact, discovery, 
 
 ## Regression test audit
 
-The exact command `PYTHONPATH=$PWD python3 -m pytest -q tests/unit/benchmark tests/unit/dtn tests/unit/radio -p no:warnings --tb=short` reports **117 passed, 4 failed**. Separately, benchmark is **47 passed, 1 failed**, DTN is **41 passed, 3 failed**, and radio is **29 passed**. The four failures reproduce in the clean checkout at source revision `936c221e`, before the reporting changes in this PR:
+The exact command `PYTHONPATH=$PWD python3 -m pytest -q tests/unit/benchmark tests/unit/dtn tests/unit/radio -p no:warnings --tb=no` reports **118 passed, 4 failed**. Separately, benchmark is **48 passed, 1 failed**, DTN is **41 passed, 3 failed**, and radio is **29 passed**. The four failures reproduce in the clean checkout at source revision `936c221e`, before the reporting changes in this PR:
 
 | Existing test | Observed failure | Scope |
 |---|---|---|
@@ -76,4 +76,4 @@ The exact command `PYTHONPATH=$PWD python3 -m pytest -q tests/unit/benchmark tes
 | `test_loopback_spray_and_wait_exchange_converges_sync_digest` | Second loopback exchange does not mark the peer synchronized. | Existing Spray-and-Wait behavior, outside classical Epidemic Phase 0. |
 | `test_continuous_contact_drains_more_than_one_batch` | Optional continuous contact fails to deliver all test bundles. | Existing optional mode, disabled in this reference configuration. |
 
-A run without `PYTHONPATH=$PWD` adds a fifth failure because the radio dry-run subprocess imports the installed MeshPay package and looks for fixtures in `/usr/local/lib/python3.12/dist-packages/`. With the repository import path, the radio test passes. The focused Phase 0 suite reports **4 passed**. None of the four existing assertions was relaxed or altered to make this PR pass; the remaining failures require a separate scoped fix before a green repository-wide gate can be claimed.
+A run without `PYTHONPATH=$PWD` adds a fifth failure because the radio dry-run subprocess imports the installed MeshPay package and looks for fixtures in `/usr/local/lib/python3.12/dist-packages/`. With the repository import path, the radio test passes. The focused Phase 0 suite reports **5 passed**. None of the four existing assertions was relaxed or altered to make this PR pass; the remaining failures require a separate scoped fix before a green repository-wide gate can be claimed.

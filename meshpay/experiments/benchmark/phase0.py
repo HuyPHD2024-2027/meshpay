@@ -772,6 +772,9 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit("Mininet-WiFi campaign requires root; use sudo env WMEDIUMD_DIR=... python3 -m ... run")
         if not os.environ.get("WMEDIUMD_DIR"):
             raise SystemExit("set WMEDIUMD_DIR to the native wmediumd source checkout")
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        if revision != REFERENCE_COMMIT:
+            raise SystemExit(f"Phase 0 execution requires pinned source revision {REFERENCE_COMMIT}; use a clean worktree")
         dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True)
         if dirty:
             raise SystemExit("commit or isolate workspace changes before a provenance run")
