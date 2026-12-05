@@ -1,6 +1,8 @@
 """Opt-in Linux TCP observations; never change socket options or routing policy."""
 from __future__ import annotations
 
+import json
+import math
 import os
 import socket
 import struct
@@ -43,3 +45,29 @@ def observe(router, event, **fields):
         except (OSError, ValueError, RuntimeError):
             # Diagnostics must not prevent normal exchange or resource cleanup.
             pass
+
+
+def sample_positions(nodes, path, stop, interval_s=1.0):
+    """Sample emulator coordinates, not physical reachability or active probes."""
+    with path.open("x", encoding="utf-8") as stream:
+        while not stop.is_set():
+            positions = {}
+            missing = []
+            begin = time.monotonic_ns()
+            wall = time.time()
+            for node in nodes:
+                try:
+                    raw = node.position
+                    if isinstance(raw, str):
+                        raw = raw.split(",")
+                    xyz = [float(v) for v in raw]
+                    if len(xyz) != 3 or not all(math.isfinite(v) for v in xyz):
+                        raise ValueError("invalid coordinate")
+                    positions[node.name] = xyz
+                except (AttributeError, TypeError, ValueError):
+                    missing.append(node.name)
+            stream.write(json.dumps(dict(time=wall, monotonic_ns=begin,
+                                         end_ns=time.monotonic_ns(),
+                                         positions=positions, missing=missing)) + "\n")
+            stream.flush()
+            stop.wait(interval_s)
