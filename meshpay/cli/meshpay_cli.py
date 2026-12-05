@@ -403,6 +403,7 @@ class MeshPayRuntime:
         return {
             "PYTHONPATH": str(self.root_dir),
             "MESHPAY_RADIO_SIDECAR_DIR": os.environ.get("MESHPAY_RADIO_SIDECAR_DIR"),
+            "MESHPAY_PHASE1_DIAGNOSTICS": os.environ.get("MESHPAY_PHASE1_DIAGNOSTICS", "0"),
             "MESHPAY_PERSIST_BUNDLES": os.environ.get("MESHPAY_PERSIST_BUNDLES", "0"),
             "MESHPAY_SKIP_DELIVERY_RECEIPTS": os.environ.get("MESHPAY_SKIP_DELIVERY_RECEIPTS", "1"),
             "MESHPAY_DTN_CONTINUOUS_CONTACT": os.environ.get("MESHPAY_DTN_CONTINUOUS_CONTACT", "0"),
