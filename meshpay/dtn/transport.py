@@ -8,7 +8,6 @@ import ipaddress
 import json
 import os
 import random
-import select
 import signal
 import socket
 import subprocess
@@ -402,20 +401,9 @@ class TCPExchangeMixin:
             return False
         if conn.fileno() < 0:
             return True
-        try:
-            readable, _, exceptional = select.select([conn], [], [conn], 0)
-            if exceptional:
-                return True
-            if readable:
-                # Python timeout-mode recv can wait despite MSG_DONTWAIT.
-                # Linux TCP_INFO exposes terminal states without reading bytes.
-                info = tcp_snapshot(conn)
-                return info is not None and info.get("state") in {7, 8, 9}
-        except (BlockingIOError, InterruptedError):
-            return False
-        except (OSError, ValueError):
-            return True
-        return False
+        # TCP_CLOSE, TCP_CLOSE_WAIT, TCP_LAST_ACK. No read, probe or timeout change.
+        info = tcp_snapshot(conn)
+        return info is not None and info.get("state") in {7, 8, 9}
 
     @staticmethod
     def _is_expected_contact_failure(exc: Exception) -> bool:
