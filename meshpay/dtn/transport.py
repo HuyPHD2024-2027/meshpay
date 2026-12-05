@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import random
+import select
 import signal
 import socket
 import subprocess
@@ -16,7 +17,7 @@ import time
 import uuid
 import zlib
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from meshpay.dtn import config
 from meshpay.dtn.bundle import Bundle
@@ -181,11 +182,19 @@ class TCPExchangeMixin:
                 continue
             if diag_enabled(self):
                 diag(self, "inbound_admitted", socket_id=id(conn), peer_ip=addr[0])
-            threading.Thread(
-                target=self._handle_incoming_exchange,
-                args=(conn, addr),
-                daemon=True,
-            ).start()
+            try:
+                threading.Thread(
+                    target=self._handle_incoming_exchange,
+                    args=(conn, addr),
+                    daemon=True,
+                ).start()
+            except Exception as exc:
+                self._close_exchange_resources(conn)
+                self._incoming_exchange_slots.release()
+                if diag_enabled(self):
+                    diag(self, "inbound_released", socket_id=id(conn), peer_ip=addr[0],
+                         phase="worker_start_failed")
+                self.log(f"inbound exchange worker start failed: {exc!r}")
 
         try:
             server.close()
@@ -215,6 +224,7 @@ class TCPExchangeMixin:
         diagnostic = diag_enabled(self)
         inbound_phase = "setup"
         completed_rounds = 0
+        reader = writer = None
         try:
             self._enable_tcp_nodelay(conn)
             conn.settimeout(self.socket_timeout)
@@ -335,7 +345,7 @@ class TCPExchangeMixin:
         except socket.timeout as exc:
             if diagnostic:
                 diag(self, "inbound_error", socket_id=id(conn), peer=peer_node, peer_ip=addr[0], phase=inbound_phase, error=repr(exc), tcp_info=tcp_snapshot(conn))
-            if peer_node is not None:
+            if peer_node is not None and inbound_phase == "idle_or_summary":
                 self.record_event({
                     "event": "incoming_session_idle_closed",
                     "peer": peer_node,
@@ -359,13 +369,7 @@ class TCPExchangeMixin:
             else:
                 self.log(f"incoming exchange error: {exc!r}")
         finally:
-            radio_session = getattr(locals().get("reader"), "radio_session", None)
-            if radio_session is not None:
-                radio_session.close()
-            try:
-                conn.close()
-            except Exception:
-                pass
+            self._close_exchange_resources(conn, reader, writer)
             try:
                 self._incoming_exchange_slots.release()
             except Exception:
@@ -374,6 +378,42 @@ class TCPExchangeMixin:
                 if diagnostic:
                     diag(self, "inbound_released", socket_id=id(conn), peer=peer_node,
                          peer_ip=addr[0], phase=inbound_phase)
+
+    @staticmethod
+    def _close_exchange_resources(conn, reader=None, writer=None):
+        """Close the socket and both makefile references, even after partial setup."""
+        # Abort pending I/O before closing buffered wrappers; do not flush a
+        # partially failed protocol round onto a live connection.
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except (OSError, AttributeError):
+            pass
+        for resource in (writer, reader, conn):
+            if resource is not None:
+                try:
+                    resource.close()
+                except Exception:
+                    pass
+
+    @staticmethod
+    def _cached_socket_closed(conn):
+        """Detect only observable terminal TCP state/EOF; never probe the wire."""
+        if not isinstance(conn, socket.socket):
+            return False
+        if conn.fileno() < 0:
+            return True
+        try:
+            readable, _, exceptional = select.select([conn], [], [conn], 0)
+            if exceptional:
+                return True
+            if readable:
+                # A nonempty read is not proof of failure. Do not consume bytes.
+                return conn.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
+        except (BlockingIOError, InterruptedError):
+            return False
+        except (OSError, ValueError):
+            return True
+        return False
 
     @staticmethod
     def _is_expected_contact_failure(exc: Exception) -> bool:
@@ -387,6 +427,17 @@ class TCPExchangeMixin:
         key = (peer_node, peer_ip, peer_port)
         with self._session_mu:
             existing = self._peer_sessions.get(key)
+        if existing is not None and self._cached_socket_closed(existing[0]):
+            with self._session_mu:
+                if self._peer_sessions.get(key) is existing:
+                    self._peer_sessions.pop(key)
+                else:
+                    existing = None
+            if existing is not None:
+                diag(self, "stale_session_evicted", peer=peer_node, peer_ip=peer_ip)
+                self._close_exchange_resources(*existing)
+            with self._session_mu:
+                existing = self._peer_sessions.get(key)
         if existing is not None:
             if diag_enabled(self):
                 diag(self, "session_reused", peer=peer_node, peer_ip=peer_ip, socket_id=id(existing[0]), tcp_info=tcp_snapshot(existing[0]))
@@ -423,12 +474,9 @@ class TCPExchangeMixin:
                     self._peer_sessions[key] = session
                     return session
         except BaseException:
-            for resource in (writer, reader, conn):
-                if resource is not None:
-                    resource.close()
+            self._close_exchange_resources(conn, reader, writer)
             raise
-        for resource in (writer, reader, conn):
-            resource.close()
+        self._close_exchange_resources(conn, reader, writer)
         return existing
 
     def _drop_peer_session(self, peer_node: str, peer_ip: str, peer_port: int) -> None:
@@ -440,11 +488,7 @@ class TCPExchangeMixin:
         conn, reader, writer = session
         if diag_enabled(self):
             diag(self, "session_dropped", peer=peer_node, peer_ip=peer_ip, socket_id=id(conn), tcp_info=tcp_snapshot(conn))
-        for resource in (writer, reader, conn):
-            try:
-                resource.close()
-            except Exception:
-                pass
+        self._close_exchange_resources(conn, reader, writer)
 
     def exchange_with_peer(
         self,
