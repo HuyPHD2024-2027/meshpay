@@ -127,3 +127,52 @@ exported, and exact temporal contact-to-packet matching is not implemented.
 
 Current status: implementation and test definitions committed; local Mininet
 execution and measured Phase 1 results are pending.
+
+
+## Result retention policy
+
+Successful Phase 1 campaigns now automatically become one `<campaign>.tar.gz`
+after analysis, with the original directory removed only after every regular
+file has been verified by SHA-256 against the archive. Failed, incomplete or
+non-comparable campaigns remain directories. Use `--keep-raw` when planning
+to append cases or rerun offline analysis without extraction.
+
+From the repository root, preview migration of existing verified Phase 1 campaigns:
+
+```bash
+sudo python3 -m meshpay.experiments.benchmark.result_archive --root results
+```
+
+Apply after stopping experiments:
+
+```bash
+sudo python3 -m meshpay.experiments.benchmark.result_archive --root results --apply --remove-originals
+```
+
+For older completed Phase 0, radio or other experiment folders, explicitly
+select immediate child directories using repeated `--run NAME`. Inspect
+completion first; older formats are deliberately not auto-classified.
+Use `--apply` alone to retain original directories until manually checked.
+Do not run archival while emulation or analysis is writing the selected folder.
+
+For future standalone benchmark invocations, wrap the normal command:
+
+```bash
+sudo env WMEDIUMD_DIR="$(realpath ../wmediumd)" PYTHONPATH="$PWD" \
+  python3 -m meshpay.experiments.benchmark.result_archive \
+  --root results --run standalone_$(date +%Y%m%d_%H%M%S) --execute \
+  python3 examples/meshpay_benchmark.py --log-dir '{result_dir}' --no-clean --keep-debug-logs
+```
+
+Supply the usual benchmark flags after the example command. The wrapper
+requires a successful exit and a readable benchmark report, but does not
+certify scientific validity. Other existing campaign runners still require
+their raw directories until all downstream analyses finish; archive them
+explicitly afterwards. Archives never replace existing files.
+
+Inspect a report without extracting the full archive using
+`tar -xOzf results/NAME.tar.gz NAME/analysis/phase1_report.json`.
+Extract to a fresh directory for offline reanalysis. This policy consolidates
+artifacts without losing evidence; already compressed traces may not shrink
+much further. The optional low-load case should use a new campaign directory
+if the original has already been archived.
