@@ -249,8 +249,61 @@ def geometry_summary(path, start, end, radius=30):
                 note="Left-endpoint 1 s geometry approximation; not PHY or transport reachability.")
 
 
+def validate_run(run_dir, case, report):
+    errors=[]
+    for name in ("manifest.json","requested_config.json","benchmark_config.json","radio_provenance.json",
+                 "radio_v2.jsonl.gz","payment.log","network_raw.jsonl","phase1_positions.jsonl","traces/payments.jsonl"):
+        if not (run_dir/name).is_file():
+            errors.append("missing:"+name)
+    if errors:
+        return errors
+    topology,rate,seed=CASES[case]
+    baseline_index=json.loads((ROOT/"docs/experiments/phase0_artifacts/phase0_provenance.json").read_text())
+    baseline=next(row for row in baseline_index["selected_runs"]
+                  if row["run_id"]==phase0.run_id(topology,rate,seed))
+    manifest=json.loads((run_dir/"manifest.json").read_text())
+    requested=json.loads((run_dir/"requested_config.json").read_text())
+    effective=json.loads((run_dir/"benchmark_config.json").read_text())
+    radio=json.loads((run_dir/"radio_provenance.json").read_text())
+    if not manifest.get("source_commit") or not manifest.get("source_hashes"):
+        errors.append("source_provenance")
+    if manifest.get("configuration_sha256")!=phase0._canonical_sha256(requested):
+        errors.append("configuration_hash")
+    if any(requested.get(k)!=v for k,v in baseline["routing_configuration"].items() if k!="log_dir"):
+        errors.append("baseline_configuration")
+    if any(effective.get(k)!=v for k,v in requested.items()):
+        errors.append("requested_vs_effective_config")
+    if manifest.get("resolved_legacy_transport")!=baseline["resolved_transport"]:
+        errors.append("baseline_transport")
+    if manifest.get("instrumentation",{}).get("kernel_tcp_settings")!=baseline["tcp_settings"]["sysctls"]:
+        errors.append("baseline_kernel_tcp_settings")
+    if radio.get("radio_parameters")!=requested:
+        errors.append("radio_parameters")
+    if radio.get("executable_sha256")!=baseline["radio_binary_sha256"] or radio.get("source_fingerprint")!=baseline["radio_source_fingerprint"]:
+        errors.append("radio_fingerprint")
+    env=radio.get("environment",{})
+    for k in ("WMEDIUMD_WIFI6_MCS","WMEDIUMD_WIFI6_BW_MHZ","WMEDIUMD_CONTENTION_VERSION","WMEDIUMD_CONTENTION_SEED"):
+        if env.get(k)!=baseline["radio_environment"].get(k):
+            errors.append("radio_environment:"+k)
+    timing=report.get("timing",{})
+    duration=timing.get("traffic_duration_s")
+    p=report.get("payment_metrics",{}).get("summary",{})
+    if not isinstance(duration,(int,float)) or abs(duration-120)>1.2:
+        errors.append("traffic_duration")
+    if p.get("payments_created")!=math.ceil(rate*120) or p.get("payments_failed_to_submit")!=0 or p.get("payments_skipped")!=0:
+        errors.append("payment_generation")
+    q=report.get("weighted_quorum",{})
+    if q.get("epoch")!=0 or q.get("weights")!={f"auth{i}":125000 for i in range(1,9)}:
+        errors.append("quorum_weights")
+    if len(list((run_dir/"traces").glob("router-*.jsonl*")))!=24:
+        errors.append("router_trace_count")
+    errors.extend(phase0.trace_integrity_errors(run_dir))
+    return errors
+
+
 def analyze(run_dir):
     report=json.loads((run_dir/"benchmark.json").read_text())
+    validity_errors=validate_run(run_dir,run_dir.name,report)
     timing=report["timing"]
     start,end=timing["started_at"],timing["ended_at"]
     out=analyze_events(router_events(run_dir),start,end)
@@ -269,7 +322,8 @@ def analyze(run_dir):
         "native_first_syn_enqueue_after_connect_ms":distribution([c["native_syn"]["first_syn_enqueue_after_connect_ms"]
                             for c in samples if c.get("native_syn") and c["native_syn"]["first_syn_enqueue_after_connect_ms"] is not None]),
         "capture_status":capture_status}
-    out.update(run_id=run_dir.name, timing=timing,
+    out.update(run_id=run_dir.name, timing=timing, validity_errors=validity_errors,
+               baseline_comparable=not validity_errors,
                payment_summary=report["payment_metrics"]["summary"],
                quorum=quorum_summary(run_dir/"traces/payments.jsonl",start,end),
                geometry=geometry_summary(run_dir/"phase1_positions.jsonl",start,end),
@@ -279,6 +333,58 @@ def analyze(run_dir):
                             "No effective per-station TX power observation.",
                             "No matched diagnostic-off run; compare Phase 0 descriptively, not as causal proof."])
     return out
+
+
+def write_figures(destination,results):
+    observed=[r for r in results if r.get("status")=="observed"]
+    if not observed:
+        return
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    def save(fig,name):
+        for suffix in ("pdf","png"):
+            fig.savefig(destination/(name+"."+suffix),bbox_inches="tight")
+        plt.close(fig)
+    fig,ax=plt.subplots(figsize=(6,4),layout="constrained")
+    for row in observed:
+        for success,style in ((True,"-"),(False,"--")):
+            values=sorted(c["duration_ms"] for c in row["connect_samples"] if c.get("success") is success)
+            if values:
+                ax.step(values,[(i+1)/len(values) for i in range(len(values))],where="post",linestyle=style,
+                        label=row["run_id"]+(" success" if success else " failure"))
+    ax.set_xlabel("Fresh TCP connect duration (ms)")
+    ax.set_ylabel("Empirical cumulative fraction")
+    ax.grid(alpha=.2)
+    if ax.get_legend_handles_labels()[0]:
+        ax.legend(fontsize=8)
+    save(fig,"phase1_connect_cdf")
+    phases=sorted({p for r in observed for p in r["failure_phases"]})
+    if phases:
+        fig,ax=plt.subplots(figsize=(6,4),layout="constrained")
+        width=.8/len(observed)
+        for i,row in enumerate(observed):
+            ax.bar([j-.4+width*(i+.5) for j in range(len(phases))],
+                   [row["failure_phases"].get(p,0) for p in phases],width,label=row["run_id"])
+        ax.set_xticks(range(len(phases)),phases,rotation=25)
+        ax.set_ylabel("Failed admitted outbound attempts")
+        ax.legend()
+        save(fig,"phase1_failure_phases")
+    if any(r.get("quorum") for r in observed):
+        fig,axes=plt.subplots(1,len(observed),figsize=(4*len(observed),3.4),sharey=True,layout="constrained")
+        if len(observed)==1:
+            axes=[axes]
+        for ax,row in zip(axes,observed):
+            q=row.get("quorum") or []
+            for field in ("reached","signed","delivered","valid"):
+                hist=Counter(len(o[field]) for o in q)
+                ax.plot(range(9),[hist.get(i,0) for i in range(9)],marker="o",label=field)
+            ax.axvline(6,linestyle=":",color="gray")
+            ax.set_title(row["run_id"])
+            ax.set_xlabel("Distinct authorities")
+        axes[0].set_ylabel("Created orders")
+        axes[-1].legend(fontsize=8)
+        save(fig,"phase1_quorum_funnel")
 
 
 def main():
@@ -332,7 +438,7 @@ def main():
             continue
         try:
             row=analyze(path)
-            row["status"]="observed"
+            row["status"]="observed" if row["baseline_comparable"] else "not_baseline_comparable"
             results.append(row)
         except (OSError,ValueError,KeyError,EOFError) as exc:
             results.append(dict(run_id=case,status="analysis_failed",error=str(exc)))
@@ -348,6 +454,7 @@ def main():
                 connect_success_p95_ms=row.get("connect_success_ms",{}).get("p95"),
                 connect_failed_p95_ms=row.get("connect_failed_ms",{}).get("p95"),
                 **{k:row.get(k) for k in fields[5:]}))
+    write_figures(destination,results)
     print(destination/"phase1_report.json")
 
 
