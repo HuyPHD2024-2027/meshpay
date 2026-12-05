@@ -393,6 +393,7 @@ def main():
     parser.add_argument("--cases",nargs="+",choices=tuple(CASES),default=list(CORE))
     parser.add_argument("--output-root",type=Path,required=True)
     parser.add_argument("--report-dir",type=Path)
+    parser.add_argument("--full-archive",action="store_true",help="Archive all raw traces instead of summary reports only")
     parser.add_argument("--keep-raw",action="store_true",help="Keep successful campaign as a directory instead of a verified archive")
     parser.add_argument("--capture-handshakes",action="store_true",help="Optional filtered tcpdump ARP/SYN/RST headers in station namespaces")
     args=parser.parse_args()
@@ -458,9 +459,9 @@ def main():
     write_figures(destination,results)
     print(destination/"phase1_report.json")
     if args.action=="run" and not args.keep_raw and destination.resolve()==(root/"analysis").resolve():
-        from meshpay.experiments.benchmark.result_archive import archive, completed_campaign
+        from meshpay.experiments.benchmark.result_archive import archive, summary_archive, completed_campaign
         if completed_campaign(root):
-            print("Final result:", archive(root, remove=True))
+            print("Final result:", (archive if args.full_archive else summary_archive)(root, remove=True))
         else:
             print("Raw results preserved: campaign is incomplete or not baseline-comparable.")
 
