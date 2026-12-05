@@ -214,6 +214,7 @@ class TCPExchangeMixin:
         peer_node: str | None = None
         diagnostic = diag_enabled(self)
         inbound_phase = "setup"
+        completed_rounds = 0
         try:
             self._enable_tcp_nodelay(conn)
             conn.settimeout(self.socket_timeout)
@@ -223,7 +224,7 @@ class TCPExchangeMixin:
                 sent_bytes = received_bytes = 0
                 inbound_phase = "idle_or_summary"
                 if diagnostic:
-                    diag(self, "inbound_wait", socket_id=id(conn), peer=peer_node, peer_ip=addr[0])
+                    diag(self, "inbound_wait", socket_id=id(conn), peer=peer_node, peer_ip=addr[0], completed_rounds=completed_rounds)
                 request, n = self._recv(reader)
                 inbound_phase = "processing_summary"
                 if diagnostic:
@@ -293,6 +294,7 @@ class TCPExchangeMixin:
                 })
                 writer.flush()
                 inbound_phase = "completed"
+                completed_rounds += 1
                 if diagnostic:
                     diag(self, "inbound_round_complete", socket_id=id(conn), peer=peer_node, peer_ip=addr[0], tcp_info=tcp_snapshot(conn))
 
@@ -393,17 +395,18 @@ class TCPExchangeMixin:
         # serializes unrelated peers and occupies all outbound exchange slots.
         diagnostic = diag_enabled(self)
         if diagnostic:
-            diag(self, "connect_start", peer=peer_node, peer_ip=peer_ip)
+            diag(self, "connect_start", peer=peer_node, peer_ip=peer_ip, peer_port=peer_port)
+        connect_begin_wall = time.time() if diagnostic else None
         connect_begin_ns = time.monotonic_ns()
         try:
             conn = socket.create_connection((peer_ip, peer_port), timeout=self.connect_timeout)
         except Exception as exc:
             if diagnostic:
-                diag(self, "connect_end", peer=peer_node, peer_ip=peer_ip, begin_ns=connect_begin_ns, end_ns=time.monotonic_ns(), success=False, error=repr(exc))
+                diag(self, "connect_end", peer=peer_node, peer_ip=peer_ip, begin_ns=connect_begin_ns, end_ns=time.monotonic_ns(), begin_wall=connect_begin_wall, end_wall=time.time(), peer_port=peer_port, success=False, error=repr(exc))
             raise
         connect_end_ns = time.monotonic_ns()
         if diagnostic:
-            diag(self, "connect_end", peer=peer_node, peer_ip=peer_ip, begin_ns=connect_begin_ns, end_ns=connect_end_ns, success=True, socket_id=id(conn), tcp_info=tcp_snapshot(conn), endpoints=socket_endpoints(conn))
+            diag(self, "connect_end", peer=peer_node, peer_ip=peer_ip, begin_ns=connect_begin_ns, end_ns=connect_end_ns, begin_wall=connect_begin_wall, end_wall=time.time(), peer_port=peer_port, success=True, socket_id=id(conn), tcp_info=tcp_snapshot(conn), endpoints=socket_endpoints(conn))
         reader = writer = None
         try:
             self._enable_tcp_nodelay(conn)
