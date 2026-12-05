@@ -43,6 +43,9 @@ class InventoryCodec:
         result = dict(summary)
         identity = (summary.get("node"), summary.get("epoch"))
         self.peer_supports = summary.get("inventory_delta_supported") is True
+        if not self.peer_supports and summary.get("inventory_mode") != MODE:
+            self.received = None
+            return result
         ids = set(summary.get("ids", []))
         if summary.get("inventory_mode") == MODE:
             if self.received is None or self.received[0] != identity or self.received[2] != summary.get("inventory_base_digest"):
