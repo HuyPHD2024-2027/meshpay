@@ -95,9 +95,21 @@ class ObservedFile:
 
 def makefiles(conn, node: str, *, initiator: bool):
     directory = os.environ.get('MESHPAY_RADIO_SIDECAR_DIR')
-    if not directory:
-        return conn.makefile('r'), conn.makefile('w')
-    reader = conn.makefile('r', encoding='utf-8', newline='\n')
-    writer = conn.makefile('w', encoding='utf-8', newline='\n')
-    session = RadioSession(conn, node, initiator, Path(directory))
-    return ObservedFile(reader, session), ObservedFile(writer, session)
+    reader = writer = None
+    try:
+        if not directory:
+            reader = conn.makefile('r')
+            writer = conn.makefile('w')
+            return reader, writer
+        reader = conn.makefile('r', encoding='utf-8', newline='\n')
+        writer = conn.makefile('w', encoding='utf-8', newline='\n')
+        session = RadioSession(conn, node, initiator, Path(directory))
+        return ObservedFile(reader, session), ObservedFile(writer, session)
+    except BaseException:
+        for resource in (writer, reader):
+            if resource is not None:
+                try:
+                    resource.close()
+                except Exception:
+                    pass
+        raise
