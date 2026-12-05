@@ -5,6 +5,8 @@ import json
 import math
 import os
 import socket
+import signal
+import subprocess
 import struct
 import time
 
@@ -78,3 +80,51 @@ def sample_positions(nodes, path, stop, interval_s=1.0):
                                          positions=positions, missing=missing)) + "\n")
             stream.flush()
             stop.wait(interval_s)
+
+
+class HandshakeCapture:
+    """Optional narrow namespace packet-header capture, without payload dumps."""
+    FILTER = "arp or (tcp and (tcp[tcpflags] & (tcp-syn|tcp-rst) != 0))"
+
+    def __init__(self, directory):
+        self.directory = directory
+        self.processes = {}
+        self.status = {}
+
+    def start(self, nodes):
+        self.directory.mkdir(parents=True, exist_ok=False)
+        try:
+            for node in nodes:
+                with (self.directory / (node.name + ".txt")).open("x") as out, \
+                        (self.directory / (node.name + ".stderr")).open("x") as err:
+                    self.processes[node.name] = node.popen(
+                        ["tcpdump", "-i", "any", "-nn", "-tt", "-l", "-e",
+                         "-s", "96", self.FILTER], stdout=out, stderr=err)
+            # All captures launch concurrently; allow listeners to initialize.
+            time.sleep(.25)
+            failed = [name for name, proc in self.processes.items() if proc.poll() is not None]
+            if failed:
+                raise RuntimeError("handshake capture failed on " + ", ".join(failed))
+        except BaseException:
+            self.stop()
+            raise
+
+    def stop(self):
+        for proc in self.processes.values():
+            if proc.poll() is None:
+                try:
+                    proc.send_signal(signal.SIGINT)
+                except ProcessLookupError:
+                    pass
+        for name, proc in self.processes.items():
+            forced = False
+            try:
+                code = proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                forced = True
+                proc.kill()
+                code = proc.wait()
+            self.status[name] = dict(exit_code=code, forced_stop=forced)
+        if self.directory.is_dir():
+            (self.directory / "status.json").write_text(json.dumps(self.status, indent=2) + "\n")
+        self.processes.clear()
