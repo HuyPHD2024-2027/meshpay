@@ -460,6 +460,10 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
 
     def _retained_batch_receipt(self, batch_data: dict) -> tuple[list[str], dict]:
         version, ids = self.store.retained_receipt(self._batch_bundle_ids(batch_data))
+        from meshpay.telemetry.tcp_diagnostics import enabled, observe
+        if enabled(self):
+            observe(self, "batch_receipt", exchange_id=batch_data.get("observation_exchange_id"),
+                    offered_ids=self._batch_bundle_ids(batch_data), retained_ids=ids)
         return ids, {"epoch": self._router_epoch, "inventory_version": version}
 
     @staticmethod
