@@ -1084,6 +1084,8 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
     ended_at = started_at
     traffic_ended_at = started_at
     stats_collector = None
+    phase1_position_stop = threading.Event()
+    phase1_position_thread = None
 
     previous_env = _set_lightweight_dtn_metric_env()
     continuous_env = "MESHPAY_DTN_CONTINUOUS_CONTACT"
@@ -1095,6 +1097,12 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
 
     try:
         runtime.start()
+        if trace_enabled and os.environ.get("MESHPAY_PHASE1_DIAGNOSTICS") == "1":
+            from meshpay.telemetry.tcp_diagnostics import sample_positions
+            phase1_position_thread = threading.Thread(
+                target=sample_positions, args=(nodes, config.log_dir / "phase1_positions.jsonl",
+                                               phase1_position_stop), daemon=True)
+            phase1_position_thread.start()
 
         if config.warmup > 0:
             info(f"*** Warm-up: waiting {config.warmup:.2f}s\n")
@@ -1183,6 +1191,9 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
         info(f"*** CSV:  {config.log_dir / 'benchmark.csv'}\n")
 
     finally:
+        phase1_position_stop.set()
+        if phase1_position_thread is not None:
+            phase1_position_thread.join(timeout=3.0)
         _restore_env(previous_env)
 
         if stats_collector is not None:
