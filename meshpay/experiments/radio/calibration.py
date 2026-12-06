@@ -146,6 +146,7 @@ def main():
     parser.add_argument('--max-extensions',type=int,default=2,help='Extend only insufficient primary sample counts; never refit an error')
     parser.add_argument('--sample-role',choices=['development','heldout'],default='heldout')
     parser.add_argument('--resume',action='store_true',help='Reuse complete matching cases without overwriting raw evidence')
+    parser.add_argument('--phases', nargs='+', choices=['two-node','three-node-low','three-node-concurrent','three-node-backlog','three-node-hidden'], help='Run only selected calibration conditions')
     parser.add_argument('--dry-run',action='store_true')
     args=parser.parse_args()
     if any(x<1 for x in args.seeds) or any(x<=0 for x in args.rates) or args.duration<=0 or args.two_node_duration<=0:
@@ -153,6 +154,8 @@ def main():
     if args.sample_role=='development' and set(args.seeds)&set(range(101,106)):
         parser.error('seeds 101-105 are reserved for held-out comparisons')
     cases=matrix(args.seeds,args.rates,args.duration,args.two_node_duration)
+    if args.phases:
+        cases=[c for c in cases if c['phase'] in args.phases]
     if args.dry_run:
         print(json.dumps(dict(schema_version=2,cases=cases),indent=2));return
     if os.geteuid()!=0:parser.error('Mininet requires root; run with sudo')
@@ -245,6 +248,8 @@ def main():
     primary=[r for r in results if r['phase'] in ('two-node','three-node-low')]
     groups=[]
     for phase in ('two-node','three-node-low'):
+        if args.phases and phase not in args.phases:
+            continue
         for seed in args.seeds:
             samples=[r for r in primary if r['phase']==phase and r['seed']==seed and r['exact']]
             count=sum(r['exact'] for r in samples)
@@ -272,7 +277,9 @@ def main():
     # and primary transport/calibration; preserve stress failures as observations.
     correctness=accuracy and all(r['transport_status']=='PASS' for r in primary) and all(r.get('trace_status')=='COMPLETE' for r in results)
     result['status']='PASS' if correctness else 'FAIL'
-    result['stress_transport_status']='PASS' if all(r['transport_status']=='PASS' for r in results if r not in primary) else 'INCOMPLETE'
+    stress=[r for r in results if r not in primary]
+    result['stress_transport_status']=('PASS' if all(r['transport_status']=='PASS' for r in stress) else 'INCOMPLETE') if stress else 'NOT_RUN'
+    result['selected_phases']=args.phases
     result['prediction_validation_status']='ISOLATED_HYPOTHESIS_EVALUATED_LOAD_PREDICTIONS_UNAVAILABLE'
     result['note']='Transport PASS is distinct from timing calibration and independent prediction.'
     (args.output/'preflight_summary.json').write_text(json.dumps(result,indent=2)+'\n')
