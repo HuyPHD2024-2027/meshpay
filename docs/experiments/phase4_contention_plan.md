@@ -1,13 +1,24 @@
-# Phase 4: wireless contention and capacity
+# MeshPay analytical research roadmap (simplified)
 
-Phase 3 validated native PHY arithmetic and sequence-conditioned isolated MAC service. No DTN or payment changes. Start with a homogeneous single collision domain, fixed PSDU and single access category; distinguish backlogged transmitting stations from total nodes.
+Use the existing TCP transport and classical DTN routing. No UDP implementation, new routing algorithm, radio changes or large experiment campaign at this stage.
 
-Reference: Bianchi (2000), DOI 10.1109/49.840210. Existing meshpay/models/radio/audited.py saturated() provides the infinite-retry DCF fixed point, with HE timing substituted. Let tau be per-station generic-slot attempt probability, p=1-(1-tau)^(N-1), P_idle=(1-tau)^N, P_success=N*tau*(1-tau)^(N-1), P_collision=1-P_idle-P_success. E[slot]=9*P_idle+(PPDU+48+34)*P_success+(PPDU+75+34)*P_collision, in us. Goodput=8*useful_payload_bytes*P_success/E[slot] Mbps. No additional mean backoff in busy slot durations. Finite retry drop correction is separate from the infinite-retry fixed point; neither is an exact model of native EDCA, capture, aggregation, or hidden terminals.
+| Stage | Goal | Deliverable |
+|---|---|---|
+| 1 — Reliable baseline (original phases 0–2) | Reproducible experiments and TCP correctness | Completed |
+| 2 — Wireless timing (original phases 3–4) | One Wi-Fi 6 timing formula, validated at native transmission level | Phase 3 complete; Phase 4 raw-trace comparison pending |
+| 3 — Contact and dissemination (original phases 5–6) | Explain effective exchange time and successful forwarding during mobile contacts | One contact model and measured comparison |
+| 4 — Payment performance (original phases 7–9) | Relate dissemination to quorum completion and payment throughput | One end-to-end analytical model with experimental comparison |
 
-Validation sequence:
-1. Reuse scoped calibration runner for three-node-low and three-node-concurrent, seed 101, as exploratory diagnostics. Existing TCP worker is not a controlled saturated MAC workload. Initiator count is not actual active contending station count; receiver also sends data and TCP ACKs. Do not compare Bianchi predicted collision probability directly to all native failed attempts.
-2. Retain the existing TCP workload, including its backlog mode. No UDP implementation. Reconstruct native MAC frame lifetimes from enqueue and terminal completion, measure per-station outstanding frames, aggregate size/member counts, actual frame arrival intensity and delivery outcomes. Distinguish outstanding frames (including in-flight transmissions) from ready queue occupancy. Application backlog is not MAC saturation. If TCP cannot saturate the MAC, report that limitation rather than claim saturated-model validation. Separate TCP payload and standalone ACK frames; do not treat MAC delivered TCP bytes as unique application goodput. Observe aggregate attempts once, not once per member.
-3. Compare aggregate goodput, per-station goodput, failed attempt fraction, retry fraction, channel-busy union and enqueue-to-terminal latency across N and offered load. Distinguish modeled service (drawn backoff + one AIFS + RF + response) from elapsed access delay (includes freezing/repeated AIFS and queueing). Native service counter excludes freezes. Never sum overlapping RF intervals to infer channel utilization.
-4. Freeze predictions before evaluation on new independent seeds; report per-seed errors and uncertainty. Extend to non-saturation, link errors and hidden terminals only after homogeneous baseline. No claim of hardware validation.
+## Current stage: wireless timing
 
-Retain raw calibration traces until compact summaries and provenance are verified. No full MeshPay benchmark required. Existing Phase 3 seed 101 is exploratory, not a fresh holdout.
+For acknowledged HE-SU data attempts, use the standard-inspired access sequence AIFS + random backoff + PPDU + SIFS + Block ACK. In the configured HE20 MCS7 emulator the expected modeled service in microseconds is:
+
+S(L,CW,D) = 34 + 4.5 CW + 52 + 13.6 ceil((22+8L)/1170) + D.
+
+L is the padded aggregate PSDU in bytes; D=48 for successful HE attempts, D=75 for failed HE attempts. Realized service replaces 4.5 CW by 9 b (actual backoff slots). For a successful attempt with CW=15, S=201.5+13.6 ceil((22+8L)/1170). AIFS=34, fixed 44-us preamble/8-us extension, simplified service/tail bits, and fixed response are emulator assumptions, not a universal IEEE 802.11ax timing implementation. Reference: Khorov et al., DOI 10.1109/COMST.2018.2871099.
+
+Run meshpay.analysis.radio.timing_table on retained native traces. It groups by actual PSDU, CW and outcome, counts aggregate attempts once, and compares predicted PHY and MAC service with native counters. No exchange attribution needed. Report actual frame-size groups, counts, mean-backoff error, realized reconstruction error and PHY mismatches. Reuse existing two-node, three-node-low and three-node-concurrent runs before considering additional experiments.
+
+The trace service counter excludes extra frozen-backoff and queueing delays; it is not pure RF airtime or elapsed access time. If contention causes substantial additional delay, measure that separately before extending the model. The current runs are not saturated; do not claim independent wireless capacity validation or hardware accuracy. Preserve native traces until the new compact report is verified.
+
+Keep prior Bianchi references and detailed diagnostics as optional supporting material, not separate required milestones. Do not start new UDP or DTN experiments to complete this timing audit.
