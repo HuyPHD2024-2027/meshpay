@@ -1,0 +1,230 @@
+{
+  "schema_version": 2,
+  "cases": [
+    {
+      "contenders": 1,
+      "rate": 4.0,
+      "duration": 60.0,
+      "seed": 101,
+      "phase": "two-node",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 4.0,
+      "duration": 60.0,
+      "seed": 101,
+      "phase": "three-node-low",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 20,
+      "duration": 10.0,
+      "seed": 101,
+      "phase": "three-node-concurrent",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 100.0,
+      "duration": 10.0,
+      "seed": 101,
+      "phase": "three-node-backlog",
+      "mode": "backlog",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 20.0,
+      "duration": 10.0,
+      "seed": 101,
+      "phase": "three-node-hidden",
+      "mode": "poisson",
+      "distance_m": 25.0
+    },
+    {
+      "contenders": 1,
+      "rate": 4.0,
+      "duration": 60.0,
+      "seed": 102,
+      "phase": "two-node",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 4.0,
+      "duration": 60.0,
+      "seed": 102,
+      "phase": "three-node-low",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 20,
+      "duration": 10.0,
+      "seed": 102,
+      "phase": "three-node-concurrent",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 100.0,
+      "duration": 10.0,
+      "seed": 102,
+      "phase": "three-node-backlog",
+      "mode": "backlog",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 20.0,
+      "duration": 10.0,
+      "seed": 102,
+      "phase": "three-node-hidden",
+      "mode": "poisson",
+      "distance_m": 25.0
+    },
+    {
+      "contenders": 1,
+      "rate": 4.0,
+      "duration": 60.0,
+      "seed": 103,
+      "phase": "two-node",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 4.0,
+      "duration": 60.0,
+      "seed": 103,
+      "phase": "three-node-low",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 20,
+      "duration": 10.0,
+      "seed": 103,
+      "phase": "three-node-concurrent",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 100.0,
+      "duration": 10.0,
+      "seed": 103,
+      "phase": "three-node-backlog",
+      "mode": "backlog",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 20.0,
+      "duration": 10.0,
+      "seed": 103,
+      "phase": "three-node-hidden",
+      "mode": "poisson",
+      "distance_m": 25.0
+    },
+    {
+      "contenders": 1,
+      "rate": 4.0,
+      "duration": 60.0,
+      "seed": 104,
+      "phase": "two-node",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 4.0,
+      "duration": 60.0,
+      "seed": 104,
+      "phase": "three-node-low",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 20,
+      "duration": 10.0,
+      "seed": 104,
+      "phase": "three-node-concurrent",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 100.0,
+      "duration": 10.0,
+      "seed": 104,
+      "phase": "three-node-backlog",
+      "mode": "backlog",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 20.0,
+      "duration": 10.0,
+      "seed": 104,
+      "phase": "three-node-hidden",
+      "mode": "poisson",
+      "distance_m": 25.0
+    },
+    {
+      "contenders": 1,
+      "rate": 4.0,
+      "duration": 60.0,
+      "seed": 105,
+      "phase": "two-node",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 4.0,
+      "duration": 60.0,
+      "seed": 105,
+      "phase": "three-node-low",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 20,
+      "duration": 10.0,
+      "seed": 105,
+      "phase": "three-node-concurrent",
+      "mode": "poisson",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 100.0,
+      "duration": 10.0,
+      "seed": 105,
+      "phase": "three-node-backlog",
+      "mode": "backlog",
+      "distance_m": 5.0
+    },
+    {
+      "contenders": 2,
+      "rate": 20.0,
+      "duration": 10.0,
+      "seed": 105,
+      "phase": "three-node-hidden",
+      "mode": "poisson",
+      "distance_m": 25.0
+    }
+  ]
+}

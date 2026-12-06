@@ -55,8 +55,8 @@ class CustomRange(object):
         """Custom Signal Range
         mode: interface mode
         range: signal range (m)"""
-        modes = ['a', 'g', 'b', 'n', 'ac']
-        ranges = [33, 33, 50, 70, 100]
+        modes = ['a', 'g', 'b', 'n', 'ac', 'ax2', 'ax5', 'ax']
+        ranges = [33, 33, 50, 70, 100, 60, 70, 70]
         self.range = ranges[modes.index(intf.mode)]
         return self.range
 

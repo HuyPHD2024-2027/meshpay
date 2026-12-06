@@ -1,0 +1,75 @@
+..................                                                       [100%]
+=============================== warnings summary ===============================
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/matplotlib/_fontconfig_pattern.py:66: PyparsingDeprecationWarning: 'setParseAction' deprecated - use 'set_parse_action'
+    ).setParseAction(self._family)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/matplotlib/_fontconfig_pattern.py:70: PyparsingDeprecationWarning: 'setParseAction' deprecated - use 'set_parse_action'
+    ).setParseAction(self._size)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/matplotlib/_fontconfig_pattern.py:74: PyparsingDeprecationWarning: 'setParseAction' deprecated - use 'set_parse_action'
+    ).setParseAction(self._name)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/matplotlib/_fontconfig_pattern.py:78: PyparsingDeprecationWarning: 'setParseAction' deprecated - use 'set_parse_action'
+    ).setParseAction(self._value)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/matplotlib/_fontconfig_pattern.py:85: PyparsingDeprecationWarning: 'setParseAction' deprecated - use 'set_parse_action'
+    ).setParseAction(self._families)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/matplotlib/_fontconfig_pattern.py:92: PyparsingDeprecationWarning: 'setParseAction' deprecated - use 'set_parse_action'
+    ).setParseAction(self._point_sizes)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/matplotlib/_fontconfig_pattern.py:102: PyparsingDeprecationWarning: 'setParseAction' deprecated - use 'set_parse_action'
+    ).setParseAction(self._property)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/matplotlib/_fontconfig_pattern.py:127: PyparsingDeprecationWarning: 'parseString' deprecated - use 'parse_string'
+    self._parser.parseString(pattern)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/matplotlib/_fontconfig_pattern.py:134: PyparsingDeprecationWarning: 'resetCache' deprecated - use 'reset_cache'
+    self._parser.resetCache()
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/matplotlib/_mathtext.py:29: PyparsingDeprecationWarning: 'enablePackrat' deprecated - use 'enable_packrat'
+    ParserElement.enablePackrat()
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /home/huydq/PHD2024-2027/meshpay/mn_wifi/vanet.py:28: MatplotlibDeprecationWarning: mplDeprecation was deprecated in Matplotlib 3.6 and will be removed two minor releases later. Use matplotlib.MatplotlibDeprecationWarning instead.
+    warnings.filterwarnings("ignore", category=matplotlib.cbook.mplDeprecation)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /home/huydq/PHD2024-2027/meshpay/meshpay/benchmark/wifi6_emulation.py:16: DeprecationWarning: pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html
+    import pkg_resources
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/pkg_resources/__init__.py:2871: DeprecationWarning: Deprecated call to `pkg_resources.declare_namespace('google')`.
+  Implementing implicit namespace packages (as specified in PEP 420) is preferred to `pkg_resources.declare_namespace`. See https://setuptools.pypa.io/en/latest/references/keywords.html#keyword-namespace-packages
+    declare_namespace(pkg)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/pkg_resources/__init__.py:2871: DeprecationWarning: Deprecated call to `pkg_resources.declare_namespace('logilab')`.
+  Implementing implicit namespace packages (as specified in PEP 420) is preferred to `pkg_resources.declare_namespace`. See https://setuptools.pypa.io/en/latest/references/keywords.html#keyword-namespace-packages
+    declare_namespace(pkg)
+
+tests/radio_exchange/test_radio_exchange.py::test_versioned_benchmark_configuration_and_replay
+  /usr/lib/python3/dist-packages/pkg_resources/__init__.py:2871: DeprecationWarning: Deprecated call to `pkg_resources.declare_namespace('repoze')`.
+  Implementing implicit namespace packages (as specified in PEP 420) is preferred to `pkg_resources.declare_namespace`. See https://setuptools.pypa.io/en/latest/references/keywords.html#keyword-namespace-packages
+    declare_namespace(pkg)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+18 passed, 23 warnings in 4.36s

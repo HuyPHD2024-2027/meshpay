@@ -1,0 +1,13 @@
+{
+  "study_id": "paper-stress",
+  "description": "Mobility and capacity stress evidence",
+  "evidence_status": "historical_requires_run_validation",
+  "result_roots": [
+    "results/btvn_load_stress/stress"
+  ],
+  "seeds": [
+    20,
+    21,
+    22
+  ]
+}
