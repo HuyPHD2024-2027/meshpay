@@ -1,0 +1,13 @@
+# Phase 4: wireless contention and capacity
+
+Phase 3 validated native PHY arithmetic and sequence-conditioned isolated MAC service. No DTN or payment changes. Start with a homogeneous single collision domain, fixed PSDU and single access category; distinguish backlogged transmitting stations from total nodes.
+
+Reference: Bianchi (2000), DOI 10.1109/49.840210. Existing meshpay/models/radio/audited.py saturated() provides the infinite-retry DCF fixed point, with HE timing substituted. Let tau be per-station generic-slot attempt probability, p=1-(1-tau)^(N-1), P_idle=(1-tau)^N, P_success=N*tau*(1-tau)^(N-1), P_collision=1-P_idle-P_success. E[slot]=9*P_idle+(PPDU+48+34)*P_success+(PPDU+75+34)*P_collision, in us. Goodput=8*useful_payload_bytes*P_success/E[slot] Mbps. No additional mean backoff in busy slot durations. Finite retry drop correction is separate from the infinite-retry fixed point; neither is an exact model of native EDCA, capture, aggregation, or hidden terminals.
+
+Validation sequence:
+1. Reuse scoped calibration runner for three-node-low and three-node-concurrent, seed 101, as exploratory diagnostics. Existing TCP worker is not a controlled saturated MAC workload. Initiator count is not actual active contending station count; receiver also sends data and TCP ACKs. Do not compare Bianchi predicted collision probability directly to all native failed attempts.
+2. Develop controlled fixed-size one-way UDP workload with measured MAC frame/aggregate size distribution, offered and unique delivered bytes, per-station queue occupancy and attempt outcomes, same-channel sensing and no hidden terminals. Establish saturation from queue evidence, not offered rate alone. Separate management/control frames, ACK response airtime and retransmissions. Observe aggregate attempts once, not once per member.
+3. Compare aggregate goodput, per-station goodput, failed attempt fraction, retry fraction, channel-busy union and enqueue-to-terminal latency across N and offered load. Distinguish modeled service (drawn backoff + one AIFS + RF + response) from elapsed access delay (includes freezing/repeated AIFS and queueing). Native service counter excludes freezes. Never sum overlapping RF intervals to infer channel utilization.
+4. Freeze predictions before evaluation on new independent seeds; report per-seed errors and uncertainty. Extend to non-saturation, link errors and hidden terminals only after homogeneous baseline. No claim of hardware validation.
+
+Retain raw calibration traces until compact summaries and provenance are verified. No full MeshPay benchmark required. Existing Phase 3 seed 101 is exploratory, not a fresh holdout.
