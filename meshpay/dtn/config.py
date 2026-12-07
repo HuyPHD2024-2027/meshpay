@@ -24,7 +24,7 @@ DEFAULT_MAX_SUMMARY_IDS: int = 1024
 
 # Bound concurrently serviced inbound TCP exchanges independently from the
 # outbound exchange limit.
-DEFAULT_MAX_INBOUND_EXCHANGES: int = 8
+DEFAULT_MAX_INBOUND_EXCHANGES: int = 12
 
 # Default TTL for standalone bundle injection. Payment runtime has its own TTL.
 DEFAULT_BUNDLE_TTL: float = 300.0
@@ -64,7 +64,7 @@ DEFAULT_MAX_BACKOFF: float = 5.0
 
 # Keep moderate: Mininet-WiFi + Python daemons can become CPU/GIL-bound if each
 # node opens too many simultaneous contacts.
-DEFAULT_MAX_PARALLEL_EXCHANGES: int = 4
+DEFAULT_MAX_PARALLEL_EXCHANGES: int = 8
 
 # ---------------------------------------------------------------------------
 # Logging

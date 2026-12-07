@@ -400,6 +400,8 @@ def main():
     parser.add_argument("--full-archive",action="store_true",help="Archive all raw traces instead of summary reports only")
     parser.add_argument("--keep-raw",action="store_true",help="Keep successful campaign as a directory instead of a verified archive")
     parser.add_argument("--capture-handshakes",action="store_true",help="Optional filtered tcpdump ARP/SYN/RST headers in station namespaces")
+    parser.add_argument("--continuous-contact",action="store_true",help="Enable TCPCLv4 multi-round continuous contact draining (overrides phase0 --no-continuous-contact).")
+    parser.add_argument("--max-bundles-per-exchange",type=int,default=None,help="Override phase0 max bundles per exchange.")
     args=parser.parse_args()
     root=args.output_root.resolve()
     spec=phase0.load_spec()
@@ -415,12 +417,19 @@ def main():
             topology,rate,seed=CASES[case]
             target=root/case
             command=phase0.benchmark_command(spec,target,topology,rate,seed)
+            if args.continuous_contact:
+                command=["--continuous-contact" if tok=="--no-continuous-contact" else tok for tok in command]
+            if args.max_bundles_per_exchange is not None:
+                idx=command.index("--max-bundles-per-exchange")
+                command[idx+1]=str(args.max_bundles_per_exchange)
             if args.action=="plan":
                 import shlex
                 print(shlex.join(command))
                 continue
             env=dict(os.environ,**phase0.ENV,MESHPAY_PHASE1_DIAGNOSTICS="1",
                      MESHPAY_PHASE1_CAPTURE="1" if args.capture_handshakes else "0")
+            if args.continuous_contact:
+                env["MESHPAY_DTN_CONTINUOUS_CONTACT"]="1"
             reserve_run(target,phase0.resolved_config(command),root=ROOT,
                         baseline_id=spec["baseline_id"],command=command,purpose="phase1_tcp_diagnostics",
                         instrumentation={"phase1":True,"effective_relevant_environment":{
