@@ -62,7 +62,10 @@ def contacts(samples, radius=30., max_gap_s=2.5):
 
 
 def summarize(samples, events, radius=30.):
+    samples = list(samples)
     windows = contacts(samples,radius)
+    sample_times = [r['monotonic_ns'] for r in samples]
+    unmatched = Counter()
     by_pair = defaultdict(list)
     rows = []
     for p,a,b,left,right in windows:
@@ -92,6 +95,22 @@ def summarize(samples, events, radius=30.):
         idx = bisect_right(starts.get(p,[]),a)-1
         if idx<0 or a>=by_pair[p][idx]["end_ns"]:
             counters["unmatched_attempts"] += 1
+            j = bisect_right(sample_times, a)-1
+            if j < 0 or j+1 >= len(samples):
+                reason = "outside_position_observation"
+            elif sample_times[j+1]-sample_times[j] > 2.5e9:
+                reason = "position_sampling_gap"
+            elif len(samples[j]["positions"]) != 24 or samples[j].get("missing"):
+                reason = "incomplete_positions"
+            elif any(n not in samples[j]["positions"] for n in p):
+                reason = "unknown_node_name"
+            elif math.dist(*(samples[j]["positions"][n] for n in p)) > radius:
+                reason = "outside_nominal_radius"
+            else:
+                reason = "inside_sample_but_no_contact_interval"
+            unmatched[reason] += 1
+            if e["success"]:
+                unmatched[reason+"_successful"] += 1
             continue
         row = by_pair[p][idx]
         row["admitted_attempts"] += 1
@@ -115,10 +134,21 @@ def summarize(samples, events, radius=30.):
             contacts=n,contacts_with_attempt=sum(r["admitted_attempts"]>0 for r in group),
             contacts_with_completed_exchange=success,
             success_fraction=success/n if n else None))
+    # Use residual time at attempt start rather than total contact duration.
+    # Right-censored contact ends cannot supply a known remaining duration.
+    residual_bins = []
+    for lo,hi in zip((0,1,2,5,10,20,60),(1,2,5,10,20,60,math.inf)):
+        group = [r for r in attempts if not r["right_censored"]
+                 and lo<=r["remaining_s"]<hi]
+        n = len(group)
+        ok = sum(r["success"] and r["completed_within"] for r in group)
+        residual_bins.append(dict(min_s=lo,max_s=hi if math.isfinite(hi) else None,
+            attempts=n,successful_within=ok,success_fraction=ok/n if n else None))
     report=dict(radius_m=radius,contacts=len(rows),
+        unmatched_breakdown=dict(unmatched),remaining_time_bins=residual_bins,
         complete_contacts=sum(not r["left_censored"] and not r["right_censored"] for r in rows),
         **dict(counters),matched_attempts=len(attempts),duration_bins=bins,
-        scope="Sample-and-hold nominal geometric contacts; complete-contact bins include contacts without attempts. Completion after nominal departure is not counted as within-contact success. Boundary/gap censoring excluded from bins; static contacts may all be censored. No bundle novelty or PHY reachability claim.")
+        scope="Sample-and-hold nominal geometric contacts; complete-contact bins include contacts without attempts. Completion after nominal departure is not counted as within-contact success. Boundary/gap censoring excluded from bins; static contacts may all be censored. Residual bins condition on admitted attempts with observed nominal contact ends, not all contact opportunities. Unmatched reason counts use sampled positions at attempt start; successful counts are subsets. No bundle novelty or PHY reachability claim.")
     return report,rows,attempts
 
 
