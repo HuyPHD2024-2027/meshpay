@@ -41,3 +41,15 @@ Next: contact_intervals.py joins sampled nominal 30 m geometric intervals to adm
 |>=60|659|461|
 
 Total 1,880 attempts with observed nominal end; 1,234 successful within. Single-run, repeated pair/contact observations, sample-and-hold about 1 s. Not an independently validated model; no inference of causal duration effect. Next: offline geometric threshold sensitivity at 20, 40, 50 and 60 m, with 30 m baseline; these are analysis thresholds, not proposed radio settings. Do not select a radius solely by matching success. Preserve raw traces. No new emulation for sensitivity.
+
+## Radius sensitivity (same mobile2 trace)
+
+| Radius m | Contacts | Complete | Matched / 5878 | Outside-radius successful attempts |
+|---:|---:|---:|---:|---:|
+|20|41|11|1554|2319|
+|30|64|13|2947|1503|
+|40|79|11|4488|560|
+|50|100|4|5866|0|
+|60|126|4|5873|0|
+
+At every radius five attempts lack position coverage (two successful). At 50 m seven attempts start outside the radius, none successful; at 60 m none start outside. Thresholds are postprocessing definitions, not independently established radio ranges. Complete contacts with within-contact success: 11/11, 13/13, 11/11, 3/4, 0/4, respectively. At 60 m none of the four complete contacts has an admitted attempt. Larger radius increases censoring and changes residual-time sample populations; do not infer causal effects or select a threshold by match rate alone. Next use distance at attempt start and empirical outcome, without requiring a fixed contact boundary; inspect radio/discovery configuration before interpreting the approximately 50 m envelope. No new run needed for this descriptive step.
