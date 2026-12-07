@@ -24,3 +24,13 @@ Pooled successful initial (stage 0) HE attempts on 5180 MHz, 5295 total. Selecte
 |2652|524|310.4|459.9|475.873|-3.357|
 
 Next: run timing_table on native raw traces to group by actual CW, size and outcome. No new emulation required. No claim that every reference group is within 5%. The previous independently frozen TCP hypothesis is not validated (+52.53% isolated error); outside this native timing scope. These are emulator counters, not physical hardware measurements. Existing runs do not establish saturated capacity.
+
+## Final native per-attempt audit (user-reported timing_table output)
+
+| Scenario | HE attempts | PHY formula = trace (us) | RF formula = trace (us) | Mean MAC formula (us) | Mean MAC trace (us) | Error | Max realized error (ns) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Low load |2985|111.685092|143.642211|261.317755|262.730318|-0.537647%|0|
+| Concurrent |2322|113.680276|145.652713|263.265547|265.172524|-0.719146%|0|
+| Pooled by attempt count |5307|112.558055|144.521877|262.169983|263.798869|-0.617473%|0|
+
+Zero PHY and response mismatches in both runs. Duplicate aggregate member rows removed: 1416 and 799. The six common successful PSDU groups above are now confirmed to have CW=15 in the native raw-trace audit. The 288-byte group retains -6.034686% pooled mean error; some sparse groups differ more (including one CW31 attempt at 728 bytes, +69.0594%). Realized-backoff reconstruction is exact for all groups, but mean-backoff errors need not be below 1% in each group; observed aggregate sizes/outcomes can be associated with backoff selection. No claim of independent prediction or uniform per-size accuracy. This completes the scoped Phase 4 wireless timing comparison. The separate isolated per-attempt timing_table output was not supplied; Phase 3 PHY and exchange-level audit remain available. No further emulation required for this scoped conclusion. Unit-test execution on user's checkout not reported. Next: contact performance, retaining TCP and classical DTN protocols.
