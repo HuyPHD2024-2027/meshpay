@@ -15,6 +15,9 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import mean
 
+from meshpay.analysis.payment_delivery import summarize
+from meshpay.analysis.contact_intervals import records
+
 
 def read_csv(path):
     with path.open(newline="") as stream:
@@ -118,13 +121,11 @@ def main():
     sub=parser.add_subparsers(dest="action",required=True)
     fit=sub.add_parser("fit")
     fit.add_argument("run",type=Path)
-    fit.add_argument("delivery",type=Path)
     fit.add_argument("--output",type=Path,required=True)
     fit.add_argument("--deadline",type=float,default=60.)
     ev=sub.add_parser("evaluate")
     ev.add_argument("model",type=Path)
     ev.add_argument("run",type=Path)
-    ev.add_argument("delivery",type=Path)
     ev.add_argument("--output",type=Path,required=True)
     args=parser.parse_args()
     benchmark=json.loads((args.run/"benchmark.json").read_text())
@@ -132,16 +133,20 @@ def main():
     if benchmark["weighted_quorum"]["epoch"]!=0:
         raise ValueError("only epoch zero supported")
     weights=benchmark["weighted_quorum"]["weights"]
-    payments=read_csv(args.delivery/"payments.csv")
+    timing=benchmark["timing"]
+    trace=args.run/"traces/payments.jsonl"
+    reconstructed,payments,legs=summarize(records(trace),timing["started_at"],timing["ended_at"],weights,2*sum(weights.values())//3+1)
+    if reconstructed["confirmed"]!=benchmark["payment_metrics"]["summary"]["payments_confirmed"]:
+        raise ValueError("confirmation count mismatch")
+    # Reconstruct directly from source rather than trust detached CSV artifacts.
     if len(payments)!=benchmark["payment_metrics"]["summary"]["payments_created"]:
         raise ValueError("payment count mismatch")
-    # The delivery artifact must be generated from this run; bind to source trace.
     trace_hash=hashlib.sha256((args.run/"traces/payments.jsonl").read_bytes()).hexdigest()
     config=dict(config)
     seed=config.pop("seed")
     config.pop("log_dir",None)
     if args.action=="fit":
-        result=calibrate(payments,read_csv(args.delivery/"authority_legs.csv"),weights,args.deadline)
+        result=calibrate(payments,legs,weights,args.deadline)
         result.update(seed=seed,config=config,trace_sha256=trace_hash)
     else:
         model=json.loads(args.model.read_text())
