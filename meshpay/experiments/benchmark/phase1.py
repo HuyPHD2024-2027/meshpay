@@ -21,6 +21,7 @@ from meshpay.paths import ROOT
 
 CASES = {"static2": ("static", 2.0, 20),
          "mobile2": ("mobile", 2.0, 20),
+         "mobile2_seed21": ("mobile", 2.0, 21),
          "mobile_low": ("mobile", 0.1, 23)}
 CORE = ("static2", "mobile2")
 
