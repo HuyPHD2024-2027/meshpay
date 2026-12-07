@@ -69,3 +69,19 @@ User-reported contact_distance output: 5878 completed admitted attempts, 3407 su
 |>=60|0|0|NA|0|
 
 The matched success fraction is 3405/5873. Distance is sampled at attempt initiation, not necessarily throughout the exchange. This is conditional on completed admitted attempts, not all encounters or bundle-copy opportunities. Repeated attempts and pairs are dependent. Sparse observations beyond 50 m cannot establish a hard range. Non-monotonicity and short-distance failures show why a perfect geometric exchange assumption is inadequate. No causal inference or independent validation. Descriptive contact characterization complete; next model Epidemic dissemination using actual new bundle admissions and at-risk susceptible node pairs. Do not equate a successful exchange or receiver possession with a new replica. Existing raw traces should be inspected first. No additional radio calibration or routing changes. Unit-test execution not confirmed.
+
+## Routing-independent payment delivery reconstruction (mobile2 rerun)
+
+User-reported payment_delivery summary: 240 created, 81 confirmed, 81 reconstructed weighted quorums; no confirmation/quorum count mismatches or negative certificate gaps. Mean certificate gap 0.001261549 s; mean confirmed latency 41.060317 s, reconstructed mean quorum latency 41.059056 s. Confirmed TPS 0.449998895 over observation, confirmation fraction 81/240. Same-run reconstruction, not prediction. 1325/1920 order legs delivered, 918/1920 valid returned responses; zero missing response stage boundaries. Observed successful-only forward and return stage means 28.643553 and 13.734604 s, respectively, over different populations; do not sum them to predict payment latency. Application-observed stage boundaries include scheduling and processing.
+
+| Deadline s | Eligible | Quorum | Confirmed |
+|---:|---:|---:|---:|
+|1|240|0|0|
+|2|240|0|0|
+|5|240|3|3|
+|10|240|15|15|
+|20|240|39|39|
+|30|240|50|50|
+|60|240|59|59|
+
+Next: freeze empirical joint per-payment authority response times from calibration; evaluate on a separate run. For fixed deadline D<=60 s, retain missing votes as not received by D, compute weighted quorum time per calibration vector and compare predicted CDF, conditional mean latency and deadline-qualified TPS on independent data. Preserve dependence among authorities rather than assume independent votes. Full observation-window throughput needs per-payment remaining follow-up and a calibrated CDF covering that horizon; do not extrapolate 60 s results to all payments. Unit-test execution not confirmed.
