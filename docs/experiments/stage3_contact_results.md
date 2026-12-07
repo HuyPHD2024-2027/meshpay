@@ -53,3 +53,19 @@ Total 1,880 attempts with observed nominal end; 1,234 successful within. Single-
 |60|126|4|5873|0|
 
 At every radius five attempts lack position coverage (two successful). At 50 m seven attempts start outside the radius, none successful; at 60 m none start outside. Thresholds are postprocessing definitions, not independently established radio ranges. Complete contacts with within-contact success: 11/11, 13/13, 11/11, 3/4, 0/4, respectively. At 60 m none of the four complete contacts has an admitted attempt. Larger radius increases censoring and changes residual-time sample populations; do not infer causal effects or select a threshold by match rate alone. Next use distance at attempt start and empirical outcome, without requiring a fixed contact boundary; inspect radio/discovery configuration before interpreting the approximately 50 m envelope. No new run needed for this descriptive step.
+
+## Distance at admitted attempt start (same mobile2 trace)
+
+User-reported contact_distance output: 5878 completed admitted attempts, 3407 successful; 5873 position-matched, 3405 successful. Five missing position coverage (two successful).
+
+| Distance m | Attempts | Successful | Mean successful attempt ms | Distinct unordered pairs |
+|---|---:|---:|---:|---:|
+|0–10|320|205|1217.425|16|
+|10–20|1234|881|1068.480|40|
+|20–30|1393|816|1375.176|60|
+|30–40|1541|943|1219.253|71|
+|40–50|1378|560|1560.840|81|
+|50–60|7|0|NA|7|
+|>=60|0|0|NA|0|
+
+The matched success fraction is 3405/5873. Distance is sampled at attempt initiation, not necessarily throughout the exchange. This is conditional on completed admitted attempts, not all encounters or bundle-copy opportunities. Repeated attempts and pairs are dependent. Sparse observations beyond 50 m cannot establish a hard range. Non-monotonicity and short-distance failures show why a perfect geometric exchange assumption is inadequate. No causal inference or independent validation. Descriptive contact characterization complete; next model Epidemic dissemination using actual new bundle admissions and at-risk susceptible node pairs. Do not equate a successful exchange or receiver possession with a new replica. Existing raw traces should be inspected first. No additional radio calibration or routing changes. Unit-test execution not confirmed.
