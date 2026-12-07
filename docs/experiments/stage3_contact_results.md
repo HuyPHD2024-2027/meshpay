@@ -93,3 +93,15 @@ User-reported frozen-model evaluation: calibration seed 20, evaluation seed 21, 
 ## Seed 21 full-window diagnosis
 
 User-reported canonical payment_delivery output: 240 created, 12 confirmed and 12 reconstructed quorums, no count mismatches, no negative certificate gaps, mean certificate gap 0.003222704 s. Confirmed TPS 0.066666519; mean confirmed latency 124.713841 s. 1164/1920 order legs delivered, 703/1920 valid returned responses, no missing response stage boundaries. Successful-only mean order and response stage durations 39.250100 and 6.135785 s. All 240 have >=60 s follow-up; zero confirmations and reconstructed quorums within 60 s. Compared with seed 20: 81/240 vs 12/240 confirmations; response coverage 918/1920 vs 703/1920. Mean confirmed latency comparison is conditional on different successful populations. Reduced delivery coverage and delayed quorum completion are observed, not proof of a particular mobility or congestion cause. Weighted quorum reconstruction remains exact in count on both runs; cross-seed prediction remains failed. Next inspect existing per-order authority legs and geometry from both runs; distinguish forward reachability, return reachability and clustering of votes across orders. No new radio or routing experiments, no refitting on seed 21 and calling it independent validation. Evaluate any future network-conditioned model on a separate seed with features available independently of target payment outcomes. Benchmark validity report and unit-test execution not yet supplied.
+
+## Temporal reachability diagnosis (60 s)
+
+User-reported quorum_reachability output, 240 eligible payments and 186 position samples per run. Seed 20/21 actual forward legs 1109/755, returned legs 776/576, forward quorum counts 90/0, return quorum counts 59/0. At this deadline seed 21 never reaches sufficient authorities in the forward direction. This is an observed bottleneck, not identification of the physical cause.
+
+| Geometric threshold | Seed 20 potential round-trip quorums | Seed 21 potential round-trip quorums |
+|---:|---:|---:|
+|30 m|15|0|
+|40 m|219|8|
+|50 m|236|197|
+
+At 30 m, 55 actual seed-20 quorums lack a modeled geometric quorum; at 40 m, 160 seed-20 and 8 seed-21 geometric quorums lack actual quorum; at 50 m these counts are 177 and 197. Geometric threshold is not radio range; no threshold selected on evaluation outcomes. One hop per full sampled slot, unlimited parallel transfers, no losses or contention, retrospective positions. Not a strict bound or forecast. Next evaluate an explicit conditional network service model using independently measured exchange duration/reliability and known mobility traces; distinguish scenario-conditioned prediction from prospective forecasting. Use seeds 20/21 for development now; fresh evaluation seed needed. Avoid further routing-specific modeling. Unit-test execution and evaluation validity report remain unconfirmed.
