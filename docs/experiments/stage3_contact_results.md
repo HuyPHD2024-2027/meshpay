@@ -25,3 +25,19 @@ Setup success by elapsed budget (all recorded completed fresh connect attempts i
 Single-run descriptive comparison, not a physical contact model. Successful admitted attempt duration already includes connection setup when applicable.
 
 Next: contact_intervals.py joins sampled nominal 30 m geometric intervals to admitted attempt monotonic timestamps. Report complete-contact duration bins, fraction with at least one successful exchange before nominal departure (including contacts with no attempts), and unmatched attempts. Do not equate geometry with actual PHY reachability. Censored intervals excluded from complete-contact curve; static contacts may all be censored. Position sampling approximately 1 s limits temporal resolution. Verify node name correspondence and coverage before interpreting. No new routing or UDP. Use retained raw traces if available, otherwise one mobile2 run with --keep-raw, static rerun only if needed. No independent prediction or bundle novelty measurement yet.
+
+## Nominal contact analysis (user-reported mobile2 rerun)
+
+64 sampled 30 m contacts, 13 complete; all 13 have a successful exchange within the interval (4 between 20 and 60 s, 9 at least 60 s). No complete contacts under 20 s. Of 5,878 admitted attempts, 2,947 match a nominal contact at attempt start; 2,926 start outside the sampled radius (1,503 successful), 5 outside position observation (2 successful). These are not measurements of actual RF range or proof that packets traversed >30 m. Residual time bins exclude right-censored contact ends:
+
+| Remaining nominal time (s) | Attempts | Successful within interval |
+|---|---:|---:|
+|0–1|20|5|
+|1–2|24|12|
+|2–5|61|35|
+|5–10|114|72|
+|10–20|183|95|
+|20–60|819|554|
+|>=60|659|461|
+
+Total 1,880 attempts with observed nominal end; 1,234 successful within. Single-run, repeated pair/contact observations, sample-and-hold about 1 s. Not an independently validated model; no inference of causal duration effect. Next: offline geometric threshold sensitivity at 20, 40, 50 and 60 m, with 30 m baseline; these are analysis thresholds, not proposed radio settings. Do not select a radius solely by matching success. Preserve raw traces. No new emulation for sensitivity.
