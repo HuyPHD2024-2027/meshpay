@@ -1,6 +1,7 @@
 """Calibrate service using geometry exposure and transport observations only.
 
-Offered rate counts admitted starts plus explicit outbound slot refusals.
+Offered rate is a proxy counting admitted starts plus explicit outbound slot
+and scheduled-worker refusals.
 Useful admissions are grouped by receiver/previous hop and distance at
 receipt, NOT falsely assigned to individual TCP attempts.
 """
@@ -42,6 +43,8 @@ def calibrate(samples, events, start, end):
         return int(math.dist(p[n],p[m])//10)
     offered,admitted,novel,unmatched=Counter(),Counter(),Counter(),Counter()
     seen=set()
+    refusal_reasons=Counter()
+    matched_refusals=Counter()
     for e in events:
         t=e["time"]
         name=e["event"]
@@ -58,8 +61,11 @@ def calibrate(samples, events, start, end):
             else:
                 novel[k]+=1
         elif start<=t<=end and name in ("phase1_attempt_admitted","exchange_deferred"):
-            if name=="exchange_deferred" and e.get("reason")!="max_parallel_exchanges_reached":
-                continue
+            if name=="exchange_deferred":
+                reason=str(e.get("reason"))
+                refusal_reasons[reason]+=1
+                if reason not in ("max_parallel_exchanges_reached","max_scheduled_workers_reached"):
+                    continue
             k=locate(t,e["node"],e.get("peer"))
             if k is None:
                 unmatched[name]+=1
@@ -67,6 +73,8 @@ def calibrate(samples, events, start, end):
             offered[k]+=1
             if name=="phase1_attempt_admitted":
                 admitted[k]+=1
+            else:
+                matched_refusals[reason]+=1
     rows={}
     for k,dt in sorted(exposure.items()):
         if dt<=0:
@@ -76,8 +84,9 @@ def calibrate(samples, events, start, end):
             admitted_rate=admitted[k]/dt,novel_rate=novel[k]/dt)
     if not sum(offered.values()):
         raise ValueError("no matched offered attempts")
-    return dict(bins=rows,unmatched=dict(unmatched),
-        scope="Directed pair exposure includes all sampled geometric pairs, not only discovered peers. Offered intensity includes observed outbound refusals, excludes unobserved scheduler demand. Novel admission distance at receipt differs from attempt-start distance; previous hop inferred from bundle path. Novel goodput includes all bundle classes and both exchange directions; not a per-attempt batch distribution.")
+    return dict(bins=rows,unmatched=dict(unmatched),refusal_reasons=dict(refusal_reasons),
+        matched_refusals=dict(matched_refusals),
+        scope="Directed pair exposure includes all sampled geometric pairs, not only discovered peers. Offered intensity is a proxy including explicit outbound slot and scheduled-worker refusals; excludes suppressed/unscheduled demand and may count repeated attempts. Unknown refusal reasons are reported but not included. Novel admission distance at receipt differs from attempt-start distance; previous hop inferred from bundle path. Novel goodput includes all bundle classes and both exchange directions; not a per-attempt batch distribution.")
 
 
 def main():
