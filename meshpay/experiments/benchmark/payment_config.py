@@ -91,6 +91,7 @@ class MeshPayBenchmarkConfig:
     legacy_vaccine_pruning: bool = False
     max_store_bundles: int = 0
     max_store_bytes: int = 0
+    bundle_ttl: float = 900.0
     mobility_profile: str = "uniform"
     wifi_mode: str = "g"
     channel: int = 5

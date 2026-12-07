@@ -402,6 +402,8 @@ def main():
     parser.add_argument("--capture-handshakes",action="store_true",help="Optional filtered tcpdump ARP/SYN/RST headers in station namespaces")
     parser.add_argument("--continuous-contact",action="store_true",help="Enable TCPCLv4 multi-round continuous contact draining (overrides phase0 --no-continuous-contact).")
     parser.add_argument("--max-bundles-per-exchange",type=int,default=None,help="Override phase0 max bundles per exchange.")
+    parser.add_argument("--bundle-ttl",type=float,default=None,help="Override application-chosen BPv7 bundle lifetime in seconds.")
+    parser.add_argument("--payment-rate",type=float,default=None,help="Override offered payment rate (tx/s) for capacity testing.")
     args=parser.parse_args()
     root=args.output_root.resolve()
     spec=phase0.load_spec()
@@ -422,6 +424,11 @@ def main():
             if args.max_bundles_per_exchange is not None:
                 idx=command.index("--max-bundles-per-exchange")
                 command[idx+1]=str(args.max_bundles_per_exchange)
+            if args.bundle_ttl is not None:
+                command.extend(["--bundle-ttl",f"{args.bundle_ttl:g}"])
+            if args.payment_rate is not None:
+                idx=command.index("--payment-rate")
+                command[idx+1]=f"{args.payment_rate:g}"
             if args.action=="plan":
                 import shlex
                 print(shlex.join(command))

@@ -1514,20 +1514,23 @@ class MeshPayRuntime:
 
             # Collect unique destinations, skipping the source node
             # (it already has the confirmation in its store).
+            authority_names = {authority.name for authority in self.authorities}
             destinations: set[str] = set()
 
             # Recipient's physical host needs the confirmation for acceptance.
-            destinations.add(recipient_host)
+            if recipient_host != src_node.name and recipient_host not in authority_names:
+                destinations.add(recipient_host)
 
-            # Authorities need confirmations to update account state.
-            for authority in self.authorities:
-                destinations.add(authority.name)
+            # Authorities need confirmations to update account state; use the
+            # standard BPv7 group EID when there are multiple authorities.
+            if len(self.authorities) > 1:
+                destinations.add(AUTHORITIES_GROUP_EID)
+            else:
+                for authority in self.authorities:
+                    if authority.name != src_node.name:
+                        destinations.add(authority.name)
 
-            # Don't inject back to the node that created the confirmation —
-            # it already has the bundle in its store.
-            destinations.discard(src_node.name)
-
-            for dst_name in destinations:
+            for dst_name in sorted(destinations):
                 self.enqueue_payload(
                     src_name=src_node.name,
                     dst_name=dst_name,

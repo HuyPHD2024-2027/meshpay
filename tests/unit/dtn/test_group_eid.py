@@ -138,3 +138,42 @@ def test_meshpay_cli_uses_group_eid_for_all_authorities_and_unicast_for_subset()
         for name in subset:
             rt.enqueue_payload("sta1", name, payload)
     assert [(s, d) for s, d, _ in enqueued] == [("sta1", "auth1"), ("sta1", "auth2")]
+
+
+def test_confirmation_order_uses_group_eid_and_recipient_unicast(monkeypatch):
+    from meshpay.payments.dtn_adapter import ConfirmationOrder, DTNAdapter
+
+    rt = MeshPayRuntime.__new__(MeshPayRuntime)
+    rt.authorities = [SimpleNamespace(name=f"auth{i}") for i in range(1, 9)]
+    rt.trace = None
+    rt.record_event = lambda _ev: None
+    enqueued: list[tuple[str, str, dict]] = []
+    rt.enqueue_payload = lambda src_name, dst_name, payload: enqueued.append((src_name, dst_name, payload))
+
+    monkeypatch.setattr(DTNAdapter, "to_payload", staticmethod(lambda _obj: {"app": "meshpay.offline", "type": "confirmation_order"}))
+
+    def _make_conf(recipient_acct: str) -> ConfirmationOrder:
+        conf = ConfirmationOrder.__new__(ConfirmationOrder)
+        conf.transfer_order = SimpleNamespace(
+            order_id="o-1",
+            sender="sta1/u00001",
+            recipient=recipient_acct,
+            amount=1,
+        )
+        conf.authority_votes = []
+        conf.total_weight_units = 1000000
+        conf.quorum_epoch = 0
+        return conf
+
+    # Remote recipient sta2: 1 group:authorities + 1 sta2 unicast (2 bundles instead of 9)
+    src_sta1 = SimpleNamespace(name="sta1", handle_confirmation=lambda _c: True)
+    rt.route_outgoing_object(src_node=src_sta1, obj=_make_conf("sta2/u00002"))
+    assert [(s, d) for s, d, _ in enqueued] == [
+        ("sta1", AUTHORITIES_GROUP_EID),
+        ("sta1", "sta2"),
+    ]
+
+    # Local recipient sta1: only 1 group:authorities bundle
+    enqueued.clear()
+    rt.route_outgoing_object(src_node=src_sta1, obj=_make_conf("sta1/u00002"))
+    assert [(s, d) for s, d, _ in enqueued] == [("sta1", AUTHORITIES_GROUP_EID)]

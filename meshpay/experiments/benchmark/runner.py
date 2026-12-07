@@ -381,6 +381,8 @@ def parse_args() -> argparse.Namespace:
                         help="Prune by unverified confirmation metadata (default: enabled only for trusted no-attack benchmarks).")
     parser.add_argument("--max-store-bundles", type=int, default=0)
     parser.add_argument("--max-store-bytes", type=int, default=0)
+    parser.add_argument("--bundle-ttl", type=float, default=900.0,
+                        help="Application-chosen BPv7 bundle lifetime in seconds.")
     parser.add_argument(
         "--mobility-profile",
         choices=["uniform", "mixed_bimodal", "static_auth_mobile_client", "fast_auth_slow_client"],
@@ -487,6 +489,7 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         ),
         max_store_bundles=args.max_store_bundles,
         max_store_bytes=args.max_store_bytes,
+        bundle_ttl=float(getattr(args, "bundle_ttl", 900.0)),
         mobility_profile=args.mobility_profile,
         wifi_mode=args.wifi_mode,
         channel=(
@@ -1044,6 +1047,7 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
         max_bytes_per_exchange=config.max_bytes_per_exchange,
         max_store_bundles=config.max_store_bundles,
         max_store_bytes=config.max_store_bytes,
+        bundle_ttl=config.bundle_ttl,
     )
 
     attack_controller = None
