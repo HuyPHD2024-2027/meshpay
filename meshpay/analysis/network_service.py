@@ -10,7 +10,7 @@ routing semantics. Target outcomes are used only for scoring.
 from __future__ import annotations
 
 import argparse
-from bisect import bisect_right
+from bisect import bisect_left
 from collections import defaultdict
 import csv
 import hashlib
@@ -79,7 +79,8 @@ def opportunities(samples,bins,rng,wait_s):
 def arrival(events,starts,source,t0,end):
     """Earliest arrivals in a fixed time-respecting service schedule."""
     reached={source:t0}
-    for s,f,n,m in events[bisect_right(starts,t0)-1 if False else bisect_right(starts,t0):]:
+    for i in range(bisect_left(starts,t0),len(events)):
+        s,f,n,m=events[i]
         if s>end:
             break
         if f<=end and reached.get(n,math.inf)<=s and f<reached.get(m,math.inf):
