@@ -11,7 +11,7 @@ from mn_wifi.cli import CLI
 
 
 class OppNetCLI(CLI):
-    """Custom CLI for interactive opportunistic-network experiments.
+    """Custom CLI for interactive opportunistic-network meshpay.experiments.
 
     Supported command:
 

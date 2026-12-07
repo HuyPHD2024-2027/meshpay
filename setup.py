@@ -2,13 +2,17 @@
 
 "Setuptools params"
 
-from setuptools import setup
+from setuptools import setup, find_packages
 from os.path import join
 
 # Get version number from source tree
 import sys
 sys.path.append( '.' )
-from mn_wifi.net import VERSION
+import ast
+from pathlib import Path
+version_tree = ast.parse((Path(__file__).resolve().parent / 'mn_wifi/net.py').read_text())
+VERSION = next(ast.literal_eval(n.value) for n in version_tree.body
+               if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'VERSION' for t in n.targets))
 
 scripts = [ join( 'bin', filename ) for filename in [ 'mn' ] ]
 
@@ -26,9 +30,10 @@ setup(
               'mn_wifi.sumo.data', 'mn_wifi.sumo.sumolib.net', 'mn_wifi.sumo.sumolib.output',
               'mn_wifi.sumo.sumolib.shapes', 'util', 
               'mn_wifi.services', 'mn_wifi.services.abis', 'mn_wifi.services.core',
-              'meshpay', 'meshpay.cli', 'meshpay.offline', 'meshpay.offline.nodes', 'dtn'
-              ],
-    package_data={'util' : ['m'], 'mn_wifi.sumo.data': ['*.xml', '*.sumocfg'],
+              ] + find_packages(include=['meshpay', 'meshpay.*']),
+    entry_points={'console_scripts': ['meshpay=meshpay.__main__:main']},
+    package_data={'meshpay.network.wifi6': ['native/*.h', 'native/*.inc', 'native/patches/*.patch'],
+                  'util' : ['m'], 'mn_wifi.sumo.data': ['*.xml', '*.sumocfg'],
                   'mn_wifi.data': ['signal_table_ieee80211ax',
                                    'signal_table_ieee80211n_gi20',
                                    'signal_table_ieee80211n_gi40',
@@ -65,5 +70,5 @@ setup(
         'numpy',
         'cnsplots>=0.5.0',
     ],
-    scripts=scripts,
+    data_files=[('/usr/local/bin', ['bin/mn'])]
 )

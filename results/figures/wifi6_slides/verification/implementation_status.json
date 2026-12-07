@@ -1,0 +1,26 @@
+{
+  "approved_plan": "/home/huydq/.codex/attachments/d354e327-0d7c-448e-ae2a-7a733fa7fa88/approved-plan.md",
+  "approved_plan_sha256": "42ee1d4c69fd732fc62ac4d2797e1c8478958b9962e016b0b1a8902ca546b2cb",
+  "revision": "ax5-audit-r3",
+  "implementation_status": "PREPARED_LIVE_VALIDATION_PENDING",
+  "python_tests_passed": 82,
+  "final_attribution_tests_passed": 18,
+  "native_build_and_parser": "PASS",
+  "deterministic_kernel_asan_ubsan": "PASS",
+  "worker_localhost": {
+    "poisson_offered": 22,
+    "poisson_completed": 22,
+    "backlog_offered": 22,
+    "backlog_completed": 22
+  },
+  "slides": {
+    "pages": 35,
+    "compiled": true,
+    "visually_inspected": true
+  },
+  "measured_calibration": "NOT_RUN",
+  "mobile_20_client_base": "NOT_RUN",
+  "six_measured_replacements": "PENDING",
+  "root_dependency": "sudo -n true: a password is required",
+  "launch": "sudo bash scripts/radio_exchange/run_approved.sh"
+}

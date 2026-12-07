@@ -1,0 +1,75 @@
+{
+  "revision": "ax5-audit-r3",
+  "kind": "analytical references; no measured samples",
+  "declared_psdu_bytes": [
+    502,
+    502,
+    2908,
+    158
+  ],
+  "declared_four_transmission_rf_us": 744.0,
+  "declared_four_transmission_mean_service_us": 1214.0,
+  "current_padded_psdu_bytes": [
+    504,
+    504,
+    2912,
+    160
+  ],
+  "bianchi_source": "https://doi.org/10.1109/49.840210",
+  "rows": [
+    {
+      "active_stations": 1,
+      "tau": 0.11764705882352941,
+      "conditional_collision_probability": 0.0,
+      "idle_probability": 0.8823529411764706,
+      "success_probability": 0.11764705882352941,
+      "collision_slot_probability": 2.7755575615628914e-17,
+      "idle_slot_us": 9,
+      "success_slot_us": 188.4,
+      "collision_slot_us": 215.4,
+      "mean_slot_us": 30.105882352941183,
+      "network_us_per_success": 255.90000000000006,
+      "tagged_station_us_per_success": 255.90000000000006,
+      "finite_retry_attempts": 7,
+      "finite_drop_probability": 0.0,
+      "finite_conditional_mean_service_us": 255.9,
+      "finite_retry_note": "uses original infinite-retry fixed point p; finite-attempt correction reported separately"
+    },
+    {
+      "active_stations": 2,
+      "tau": 0.10462063228196893,
+      "conditional_collision_probability": 0.10462063228196894,
+      "idle_probability": 0.8017042121351411,
+      "success_probability": 0.18735031116577994,
+      "collision_slot_probability": 0.010945476699078971,
+      "idle_slot_us": 9,
+      "success_slot_us": 188.4,
+      "collision_slot_us": 215.4,
+      "mean_slot_us": 44.86979221383082,
+      "network_us_per_success": 239.4967584234598,
+      "tagged_station_us_per_success": 478.9935168469196,
+      "finite_retry_attempts": 7,
+      "finite_drop_probability": 1.3718966092692725e-07,
+      "finite_conditional_mean_service_us": 299.5913663066331,
+      "finite_retry_note": "uses original infinite-retry fixed point p; finite-attempt correction reported separately"
+    },
+    {
+      "active_stations": 3,
+      "tau": 0.09338994516437603,
+      "conditional_collision_probability": 0.1780582084709469,
+      "idle_probability": 0.7451806926898458,
+      "success_probability": 0.23028329651762178,
+      "collision_slot_probability": 0.024536010792532453,
+      "idle_slot_us": 9,
+      "success_slot_us": 188.4,
+      "collision_slot_us": 215.4,
+      "mean_slot_us": 55.377056022840044,
+      "network_us_per_success": 240.47361167857207,
+      "tagged_station_us_per_success": 721.4208350357162,
+      "finite_retry_attempts": 7,
+      "finite_drop_probability": 5.674583565261278e-06,
+      "finite_conditional_mean_service_us": 341.2681160557014,
+      "finite_retry_note": "uses original infinite-retry fixed point p; finite-attempt correction reported separately"
+    }
+  ]
+}

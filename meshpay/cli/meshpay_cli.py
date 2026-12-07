@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 import socket
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -15,13 +16,14 @@ from uuid import UUID
 
 from mininet.log import error, info
 from mn_wifi.cli import CLI
-from dtn import config as dtn_config
-from meshpay.benchmark.payment_metrics import collect_payment_metrics
-from meshpay.offline.virtual_accounts import account_host
-from meshpay.mininet_cmd import safe_node_cmd, node_cmd_lock
+from meshpay.dtn import config as dtn_config
+from meshpay.experiments.benchmark.payment_metrics import collect_payment_metrics
+from meshpay.payments.virtual_accounts import account_host
+from meshpay.network.mininet import safe_node_cmd, node_cmd_lock
 
-from meshpay.offline.dtn_adapter import DTNAdapter
-from meshpay.types.transaction import (
+from meshpay.payments.dtn_adapter import DTNAdapter
+from meshpay.payments.byzantine_nodes.safety_oracle import ByzantineSafetyOracle
+from meshpay.payments.types.transaction import (
     ConfirmationOrder,
     SignedTransferOrder,
     TransferOrder,
@@ -68,6 +70,14 @@ class MeshPayRuntime:
         payment_poll_interval: float = dtn_config.DEFAULT_PAYMENT_POLL_INTERVAL,
         medium: str = "mesh",
         bundle_ttl: float = 900.0,
+        trace_dir: str | Path | None = None,
+        trace_seed: int = 0,
+        trace_scenario_id: str = "preflight",
+        trace_sample_interval: float = 1.0,
+        max_bundles_per_exchange: int = dtn_config.DEFAULT_MAX_BUNDLES_PER_EXCHANGE,
+        max_bytes_per_exchange: int = dtn_config.DEFAULT_MAX_BYTES_PER_EXCHANGE,
+        max_store_bundles: int = 0,
+        max_store_bytes: int = 0,
     ) -> None:
         self.net = net
         self.clients = list(clients)
@@ -86,6 +96,10 @@ class MeshPayRuntime:
         self.payment_poll_interval = payment_poll_interval
         self.medium = medium
         self.bundle_ttl = float(bundle_ttl)
+        self.max_bundles_per_exchange = max(1, int(max_bundles_per_exchange))
+        self.max_bytes_per_exchange = max(1024, int(max_bytes_per_exchange))
+        self.max_store_bundles = max(0, int(max_store_bundles))
+        self.max_store_bytes = max(0, int(max_store_bytes))
 
         self.file_offsets: dict[str, int] = {}
         self.processes = []
@@ -130,6 +144,41 @@ class MeshPayRuntime:
         self._control_connection_locks: dict[str, threading.Lock] = {
             node.name: threading.Lock() for node in self.nodes
         }
+        self._byzantine_phase_schedule: dict[str, float | str] | None = None
+        for node in self.nodes:
+            set_sink = getattr(node, "set_byzantine_event_sink", None)
+            if callable(set_sink):
+                set_sink(self.record_event)
+        registry = getattr(self.clients[0], "weight_registry", None) if self.clients else None
+        self.safety_oracle = (
+            ByzantineSafetyOracle(
+                snapshot_for_epoch=registry.snapshot_for_epoch,
+                byzantine_authorities=[
+                    node.name for node in self.authorities
+                    if bool(getattr(node, "is_byzantine", False))
+                ],
+                event_sink=self.record_event,
+            )
+            if registry is not None else None
+        )
+
+        self.trace = None
+        if trace_dir is not None:
+            from meshpay.telemetry.protocol_trace import ProtocolTrace
+            roles = {node.name: "user" for node in self.clients}
+            roles.update({node.name: "authority" for node in self.authorities})
+            self.trace = ProtocolTrace(Path(trace_dir), scenario_id=trace_scenario_id,
+                                       seed=trace_seed, roles=roles,
+                                       byzantine_authorities=[node.name for node in self.authorities
+                                                              if bool(getattr(node, "is_byzantine", False))])
+        self.trace_state_collector = None
+        if self.trace is not None:
+            from meshpay.telemetry.state_trace import NodeStateCollector
+            self.trace_state_collector = NodeStateCollector(self.nodes, Path(trace_dir), seed=trace_seed,
+                                                          scenario_id=trace_scenario_id, roles=self.trace.roles,
+                                                          interval=trace_sample_interval)
+        self.trace_seed = trace_seed
+        self.trace_scenario_id = trace_scenario_id
 
     def start(self) -> None:
         self.started_at = time.time()
@@ -140,16 +189,62 @@ class MeshPayRuntime:
         self.ensure_payment_log()
         self.start_delivery_listener()
         self.start_dtn_routers()
+        trace_state = getattr(self, "trace_state_collector", None)
+        if trace_state is not None:
+            trace_state.start()
         time.sleep(2)
+
+    def configure_byzantine_phase_schedule(
+        self,
+        *,
+        started_at: float,
+        attack: str,
+        tpre: float,
+        tatk: float,
+    ) -> None:
+        self._byzantine_phase_schedule = {
+            "started_at": float(started_at),
+            "attack": str(attack),
+            "tpre": float(tpre),
+            "tatk": float(tatk),
+        }
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.configure_schedule(started_at=started_at, attack=attack, tpre=tpre, tatk=tatk)
+
+    def current_byzantine_phase(self, fallback: str = "unknown") -> str:
+        schedule = self._byzantine_phase_schedule
+        if schedule is None:
+            return str(fallback)
+        if schedule["attack"] == "none":
+            return "always"
+        elapsed = max(0.0, time.time() - float(schedule["started_at"]))
+        if elapsed < float(schedule["tpre"]):
+            return "pre_attack"
+        if elapsed < float(schedule["tpre"]) + float(schedule["tatk"]):
+            return "during_attack"
+        return "post_attack"
 
     def stop(self) -> None:
         self.flush_payload_batches()
         self._close_control_connections()
         self.running = False
+        trace_state = getattr(self, "trace_state_collector", None)
+        trace_failure = None
+        if trace_state is not None:
+            try:
+                trace_state.stop()
+            except Exception as exc:
+                trace_failure = exc
         self.flush_payment_log()
         self.stop_delivery_listener()
         self.stop_dtn_routers()
         self.cleanup_ipc_sockets()
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.emit({"event": "runtime_stopped", "delivery_handlers_joined": False})
+        if trace_failure is not None:
+            raise RuntimeError(f"trace collector failed: {trace_failure}") from trace_failure
 
     def _make_socket_dir(self) -> Path:
         """Return a short filesystem path for Unix-domain IPC sockets.
@@ -307,8 +402,12 @@ class MeshPayRuntime:
         """
         return {
             "PYTHONPATH": str(self.root_dir),
+            "MESHPAY_RADIO_SIDECAR_DIR": os.environ.get("MESHPAY_RADIO_SIDECAR_DIR"),
+            "MESHPAY_PHASE1_DIAGNOSTICS": os.environ.get("MESHPAY_PHASE1_DIAGNOSTICS", "0"),
             "MESHPAY_PERSIST_BUNDLES": os.environ.get("MESHPAY_PERSIST_BUNDLES", "0"),
             "MESHPAY_SKIP_DELIVERY_RECEIPTS": os.environ.get("MESHPAY_SKIP_DELIVERY_RECEIPTS", "1"),
+            "MESHPAY_DTN_CONTINUOUS_CONTACT": os.environ.get("MESHPAY_DTN_CONTINUOUS_CONTACT", "0"),
+            "MESHPAY_DTN_LEGACY_VACCINE_PRUNING": os.environ.get("MESHPAY_DTN_LEGACY_VACCINE_PRUNING", "0"),
             "MESHPAY_DTN_EVENT_LOG": os.environ.get("MESHPAY_DTN_EVENT_LOG", "0"),
             "MESHPAY_DTN_DELIVERED_LOG": os.environ.get("MESHPAY_DTN_DELIVERED_LOG", "0"),
             "MESHPAY_DTN_EVENT_FILTER": os.environ.get("MESHPAY_DTN_EVENT_FILTER", "metrics"),
@@ -349,10 +448,21 @@ class MeshPayRuntime:
 
             env_prefix = self.shell_env_prefix(self.dtn_env())
 
+            trace_args = ""
+            trace = getattr(self, "trace", None)
+            if trace is not None:
+                trace_suffix = ".jsonl.gz" if os.environ.get("MESHPAY_ROUTER_TRACE_GZIP") == "1" else ".jsonl"
+                trace_file = trace.directory / f"router-{node.name}{trace_suffix}"
+                role = trace.roles[node.name]
+                trace_args = (f"--trace-file {shlex.quote(str(trace_file))} "
+                              f"--trace-seed {self.trace_seed} --trace-scenario {shlex.quote(self.trace_scenario_id)} "
+                              f"--trace-role {shlex.quote(role)} ")
+
             cmd = (
-                f"{env_prefix} "
+                f"exec env {env_prefix} "
                 f"python3 {shlex.quote(str(self.router_file))} "
                 f"--node {shlex.quote(node.name)} "
+                f"{trace_args}"
                 f"--store {shlex.quote(str(store))} "
                 f"--control-socket {shlex.quote(str(self.control_socket_for(node.name)))} "
                 f"--delivery-socket {shlex.quote(str(self.delivery_socket))} "
@@ -364,33 +474,68 @@ class MeshPayRuntime:
                 f"--socket-timeout {dtn_config.DEFAULT_SOCKET_TIMEOUT} "
                 f"--max-backoff {dtn_config.DEFAULT_MAX_BACKOFF} "
                 f"--max-parallel-exchanges {dtn_config.DEFAULT_MAX_PARALLEL_EXCHANGES} "
+                f"--max-bundles-per-exchange {self.max_bundles_per_exchange} "
+                f"--max-bytes-per-exchange {self.max_bytes_per_exchange} "
+                f"--max-store-bundles {self.max_store_bundles} "
+                f"--max-store-bytes {self.max_store_bytes} "
                 f"--contact-miss-log-interval {dtn_config.DEFAULT_CONTACT_MISS_LOG_INTERVAL} "
                 f"--success-cooldown {dtn_config.DEFAULT_SUCCESS_COOLDOWN} "
-                f"> {shlex.quote(str(log_file))} 2>&1 &"
+                f"> {shlex.quote(str(log_file))} 2>&1"
             )
 
             proc = node.popen(cmd, shell=True)
             self.processes.append((node, proc))
 
+    def set_relay_policy(self, node_name: str, config: dict, active: bool) -> None:
+        response = self._send_control_message(node_name, {
+            "type": "relay_policy_update", "config": config, "active": active})
+        if response.get("type") != "relay_policy_ack" or response.get("active") is not active:
+            raise RuntimeError(f"relay policy update rejected by {node_name}: {response}")
+
+    def set_contact_budget(self, node_name: str, config: dict, active: bool) -> None:
+        """Install an opt-in peer service budget for a controlled emulation."""
+        response = self._send_control_message(node_name, {
+            "type": "contact_budget_update", "config": config, "active": active})
+        if response.get("type") != "contact_budget_ack" or response.get("active") is not active:
+            raise RuntimeError(f"contact budget update rejected by {node_name}: {response}")
+
+    def contact_budget_status(self, node_name: str) -> dict:
+        response = self._send_control_message(node_name, {"type": "contact_budget_status"})
+        if response.get("type") != "contact_budget_status":
+            raise RuntimeError(f"contact budget status unavailable from {node_name}: {response}")
+        return response
+
     def stop_dtn_routers(self) -> None:
         info("*** Stopping MeshPay DTN daemons\n")
 
-        for _node, proc in self.processes:
+        owned = list(self.processes)
+        managed_nodes = {node.name for node, _proc in owned}
+        for _node, proc in owned:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except ProcessLookupError:
+                    pass
+        deadline = time.monotonic() + 5.0
+        for _node, proc in owned:
             try:
-                proc.terminate()
-            except Exception:
-                pass
+                proc.wait(timeout=max(0.01, deadline-time.monotonic()))
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2.0)
 
         router_patterns = [
-            "dtn/epidemic.py",
+            "meshpay/dtn/routing/epidemic.py",
             "epidemic.py",
-            "dtn/spray_and_wait.py",
+            "meshpay/dtn/routing/spray_and_wait.py",
             "spray_and_wait.py",
-            "dtn/prophet.py",
+            "meshpay/dtn/routing/prophet.py",
             "prophet.py",
         ]
 
         for node in self.nodes:
+            if node.name in managed_nodes:
+                continue
             for pattern in router_patterns:
                 self.node_cmd(node, f"pkill -f {shlex.quote(pattern)} || true")
 
@@ -494,6 +639,11 @@ class MeshPayRuntime:
                         continue
                     hops = event.get("hops", [])
                     latency_ms = event.get("latency_ms")
+                    trace = getattr(self, "trace", None)
+                    if trace is not None:
+                        trace.emit({"event": "bundle_application_delivery", "bundle_id": event.get("bundle_id"),
+                                    "src": event.get("src"), "dst": event.get("dst"), "payload": payload,
+                                    "hops": hops, "bundle_latency_ms": latency_ms}, node.name)
                     self.handle_payment_payload(node, payload, hops=hops, bundle_latency_ms=latency_ms)
         except Exception as exc:
             self.record_event({"event": "delivery_handler_error", "error": f"{type(exc).__name__}: {exc!r}"})
@@ -516,6 +666,8 @@ class MeshPayRuntime:
         sender_account: str,
         recipient_account: str,
         amount: int,
+        byzantine_phase: str = "always",
+        authority_targets: Optional[list[str]] = None,
     ) -> None:
         """Create a payment between logical accounts.
 
@@ -536,33 +688,82 @@ class MeshPayRuntime:
         if src not in self.clients:
             raise ValueError(f"{src_name} is not a MeshPay client station")
 
-        order = src.pay(
-            recipient=recipient_account,
-            amount=amount,
-            sender_account=sender_account,
-        )
-
-        payload = DTNAdapter.to_payload(order)
-
-        self.record_event(
-            {
-                "event": "payment_created",
-                "sender": sender_account,
-                "recipient": recipient_account,
-                "sender_host": src_name,
-                "recipient_host": recipient_host,
-                "amount": amount,
-                "order_id": str(order.order_id),
-                "sequence_number": order.sequence_number,
-            }
-        )
-
-        for authority in self.authorities:
-            self.enqueue_payload(
-                src_name=src_name,
-                dst_name=authority.name,
-                payload=payload,
+        prepare_attempts = getattr(src, "prepare_payment_attempts", None)
+        if callable(prepare_attempts):
+            attempts = prepare_attempts(
+                recipient=recipient_account,
+                amount=amount,
+                sender_account=sender_account,
+                phase=byzantine_phase,
             )
+        else:
+            order = src.pay(
+                recipient=recipient_account,
+                amount=amount,
+                sender_account=sender_account,
+            )
+            attempts = [type("HonestAttempt", (), {
+                "order": order,
+                "count_as_payment": True,
+            })()]
+
+        if sum(bool(attempt.count_as_payment) for attempt in attempts) != 1:
+            raise RuntimeError("payment submission must contain exactly one logical payment")
+
+        for attempt in attempts:
+            order = attempt.order
+            if attempt.count_as_payment:
+                self.record_event(
+                    {
+                        "event": "payment_created",
+                        "sender": order.sender,
+                        "recipient": order.recipient,
+                        "sender_host": src_name,
+                        "recipient_host": account_host(order.recipient),
+                        "amount": order.amount,
+                        "order_id": str(order.order_id),
+                        "sequence_number": order.sequence_number,
+                    }
+                )
+
+            trace = getattr(self, "trace", None)
+            if trace is not None and attempt.count_as_payment:
+                trace.protocol("payment_created", src, order)
+
+            payload = DTNAdapter.to_payload(order)
+            payload["_meshpay_phase"] = byzantine_phase
+            if bool(getattr(attempt, "is_byzantine_action", False)):
+                payload = dict(payload)
+                payload["_meshpay_byzantine_action"] = {
+                    "actor": src_name,
+                    "behavior": getattr(
+                        getattr(src, "byzantine_profile", None),
+                        "behavior",
+                        getattr(attempt, "action", "unknown"),
+                    ),
+                    "action": getattr(attempt, "action", "unknown"),
+                    "phase": getattr(attempt, "phase", byzantine_phase),
+                    "attempt_reason": getattr(attempt, "reason", "profile_triggered"),
+                }
+            authority_by_name = {node.name: node for node in self.authorities}
+            selected_names = (
+                list(authority_targets)
+                if authority_targets is not None
+                else list(authority_by_name)
+            )
+            unknown = sorted(set(selected_names) - set(authority_by_name))
+            if unknown:
+                raise ValueError(f"unknown authority targets: {', '.join(unknown)}")
+            payload["_meshpay_route"] = {
+                **dict(payload.get("_meshpay_route", {})),
+                "authority_targets": selected_names,
+            }
+            for authority_name in selected_names:
+                self.enqueue_payload(
+                    src_name=src_name,
+                    dst_name=authority_name,
+                    payload=payload,
+                )
 
     def enqueue_payload(self, src_name: str, dst_name: str, payload: dict) -> None:
         """Queue compatible logical payloads into a short DTN batch.
@@ -661,7 +862,7 @@ class MeshPayRuntime:
         bundle, and avoids inbox.jsonl file polling.
         """
 
-        from dtn.bundle import Bundle
+        from meshpay.dtn.bundle import Bundle
 
         src_node = self.net.get(src_name)
         payload = self.add_routing_hints(payload)
@@ -684,6 +885,10 @@ class MeshPayRuntime:
             raise RuntimeError(f"invalid DTN inject response from {src_name}: {response!r}")
         if not response.get("stored") and response.get("error"):
             raise RuntimeError(f"DTN inject failed on {src_name}: {response.get('error')}")
+
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.injection(bundle, stored=bool(response.get("stored")))
 
         sender = None
         recipient = None
@@ -716,12 +921,20 @@ class MeshPayRuntime:
                 "recipient": recipient,
                 "amount": amount,
                 "injection_mode": "unix_control_socket",
+                "is_byzantine_payload": isinstance(
+                    payload.get("_meshpay_byzantine_action"), dict
+                ),
+                "byzantine_actor": (
+                    payload.get("_meshpay_byzantine_action", {}).get("actor")
+                    if isinstance(payload.get("_meshpay_byzantine_action"), dict)
+                    else None
+                ),
             }
         )
 
     def inject_payload_batch(self, src_name: str, dst_name: str, payloads: list[dict]) -> None:
         """Inject multiple logical payloads in one application-level bundle."""
-        from dtn.bundle import Bundle
+        from meshpay.dtn.bundle import Bundle
 
         if len(payloads) < 2:
             self.inject_payload(src_name, dst_name, payloads[0])
@@ -754,6 +967,10 @@ class MeshPayRuntime:
         if not response.get("stored") and response.get("error"):
             raise RuntimeError(f"DTN batch inject failed on {src_name}: {response.get('error')}")
 
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.injection(bundle, stored=bool(response.get("stored")))
+
         self.record_event(
             {
                 "event": "payload_batch_injected",
@@ -784,6 +1001,14 @@ class MeshPayRuntime:
                     "recipient": data.get("recipient") or data.get("r"),
                     "amount": data.get("amount") or data.get("a"),
                     "injection_mode": "unix_control_socket",
+                    "is_byzantine_payload": isinstance(
+                        payload.get("_meshpay_byzantine_action"), dict
+                    ),
+                    "byzantine_actor": (
+                        payload.get("_meshpay_byzantine_action", {}).get("actor")
+                        if isinstance(payload.get("_meshpay_byzantine_action"), dict)
+                        else None
+                    ),
                 }
             )
 
@@ -1056,6 +1281,14 @@ class MeshPayRuntime:
             "sender": sender,
             "recipient": recipient,
             "amount": amount,
+            "is_byzantine_payload": isinstance(
+                payload.get("_meshpay_byzantine_action"), dict
+            ),
+            "byzantine_actor": (
+                payload.get("_meshpay_byzantine_action", {}).get("actor")
+                if isinstance(payload.get("_meshpay_byzantine_action"), dict)
+                else None
+            ),
         }
         if hops is not None:
             delivery_event["hops"] = hops
@@ -1065,12 +1298,91 @@ class MeshPayRuntime:
 
         self.record_event(delivery_event)
 
+        phase = self.current_byzantine_phase(
+            str(payload.get("_meshpay_phase", "unknown"))
+        )
+        set_phase = getattr(node, "set_byzantine_phase", None)
+        if callable(set_phase):
+            set_phase(phase)
+        if self.safety_oracle is not None:
+            self.safety_oracle.observe(obj, phase=phase)
+
         accepted_before = False
 
         if isinstance(obj, ConfirmationOrder):
             accepted_before = order_id in getattr(node, "confirmation_orders", {})
 
+        trace = getattr(self, "trace", None)
+        if trace is not None and isinstance(obj, TransferOrder):
+            trace.protocol("transfer_order_delivered_to_authority", node, obj, hops=hops)
+
+        approval_received_at = time.time() if trace is not None else None
         outgoing_objects = node.on_payment_object(obj)
+        if trace is not None and isinstance(obj, SignedTransferOrder):
+            lookup = getattr(node, "signed_transfer_decision_for", None)
+            decision = lookup(order_id, str(obj.authority_vote.authority)) if callable(lookup) else None
+            trace.protocol("signed_transfer_order_delivered_to_collector", node, obj,
+                           accepted_by_collector=bool(decision and decision.get("accepted")),
+                           observed_at=approval_received_at, hops=hops)
+
+
+        if isinstance(obj, TransferOrder):
+            sender_host = account_host(obj.sender)
+            decision_lookup = getattr(node, "transfer_decision_for", None)
+            action = payload.get("_meshpay_byzantine_action")
+            decision = decision_lookup(order_id) if callable(decision_lookup) else None
+            if isinstance(action, dict) and decision is not None:
+                accepted = bool(decision.get("accepted"))
+                self.record_event(
+                    {
+                        "event": (
+                            "byzantine_action_accepted"
+                            if accepted
+                            else "byzantine_action_rejected"
+                        ),
+                        "actor": action.get("actor", sender_host),
+                        "actor_role": "user",
+                        "behavior": action.get("behavior", action.get("action")),
+                        "action": action.get("action"),
+                        "order_id": order_id,
+                        "sequence_number": obj.sequence_number,
+                        "phase": action.get("phase", "always"),
+                        "reason": decision.get("reason", "unknown"),
+                        "attempt_reason": action.get("attempt_reason"),
+                        "authority": node.name,
+                        "outcome_stage": "authority_validation",
+                    }
+                )
+
+        if isinstance(obj, SignedTransferOrder):
+            vote = obj.authority_vote
+            action = payload.get("_meshpay_byzantine_action")
+            decision_lookup = getattr(node, "signed_transfer_decision_for", None)
+            decision = (
+                decision_lookup(order_id, str(vote.authority))
+                if callable(decision_lookup) else None
+            )
+            if isinstance(action, dict) and decision is not None:
+                accepted = bool(decision.get("accepted"))
+                self.record_event({
+                    "event": (
+                        "byzantine_action_accepted"
+                        if accepted else "byzantine_action_rejected"
+                    ),
+                    "actor": action.get("actor", str(vote.authority)),
+                    "actor_role": "authority",
+                    "behavior": action.get("behavior", action.get("action")),
+                    "action": action.get("action"),
+                    "order_id": order_id,
+                    "sequence_number": obj.transfer_order.sequence_number,
+                    "phase": action.get("phase", phase),
+                    "reason": decision.get("reason", "unknown"),
+                    "attempt_reason": action.get("attempt_reason"),
+                    "client": node.name,
+                    "epoch": vote.epoch,
+                    "weight_units": vote.weight_units,
+                    "outcome_stage": "client_vote_validation",
+                })
 
         if isinstance(obj, ConfirmationOrder):
             accepted_after = order_id in getattr(node, "confirmation_orders", {})
@@ -1114,10 +1426,19 @@ class MeshPayRuntime:
 
     def route_outgoing_object(self, src_node, obj) -> None:
         payload = DTNAdapter.to_payload(obj)
+        trace = getattr(self, "trace", None)
+        if trace is not None and isinstance(obj, (SignedTransferOrder, ConfirmationOrder)):
+            trace.protocol("authority_signed_transfer" if isinstance(obj, SignedTransferOrder)
+                           else "confirmation_created", src_node, obj)
 
         if isinstance(obj, SignedTransferOrder):
             order = obj.transfer_order
             dst = account_host(order.sender)
+            action_lookup = getattr(src_node, "action_for_order", None)
+            action = action_lookup(str(order.order_id)) if callable(action_lookup) else None
+            if action is not None:
+                payload["_meshpay_byzantine_action"] = action
+                payload["_meshpay_phase"] = action.get("phase", "unknown")
 
             self.record_event(
                 {
@@ -1161,6 +1482,20 @@ class MeshPayRuntime:
                 }
             )
 
+            # The recipient may be a different logical account on this same
+            # physical station. No DTN hop is needed, but recipient credit and
+            # the acceptance event are still required after verification.
+            if recipient_host == src_node.name and src_node.handle_confirmation(obj):
+                self.record_event({
+                    "event": "payment_accepted",
+                    "node": src_node.name,
+                    "recipient_account": order.recipient,
+                    "order_id": str(order.order_id),
+                    "sender": order.sender,
+                    "recipient": order.recipient,
+                    "amount": order.amount,
+                })
+
             # Collect unique destinations, skipping the source node
             # (it already has the confirmation in its store).
             destinations: set[str] = set()
@@ -1185,6 +1520,18 @@ class MeshPayRuntime:
 
             return
 
+    def safety_report(self) -> dict:
+        if self.safety_oracle is None:
+            return {
+                "safety_violation_observed": False,
+                "violating_keys": [],
+                "case_count": 0,
+                "cases": [],
+                "weight_timeline": [],
+                "note": "No weight registry was available to the runtime.",
+            }
+        return self.safety_oracle.report()
+
     def ensure_payment_log(self) -> None:
         """Create the compatibility payment.log file if it does not exist.
 
@@ -1205,6 +1552,9 @@ class MeshPayRuntime:
         """
         event = dict(event)
         event.setdefault("time", time.time())
+        trace = getattr(self, "trace", None)
+        if trace is not None:
+            trace.legacy(event)
 
         with self._log_lock:
             self._payment_events.append(event)
@@ -1225,7 +1575,8 @@ class MeshPayRuntime:
         with self.payment_log.open("a", encoding="utf-8") as f:
             for event in pending:
                 f.write(json.dumps(event, sort_keys=True) + "\n")
-        self._payment_log_flushed = len(self._payment_events)
+        self._payment_events.clear()
+        self._payment_log_flushed = 0
 
     def flush_payment_log(self) -> None:
         with self._log_lock:
