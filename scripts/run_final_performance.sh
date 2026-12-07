@@ -51,8 +51,11 @@ for name,sha in f["calibration_sha256"].items():
     if hashlib.sha256((p/name).read_bytes()).hexdigest()!=sha:
         raise SystemExit("Frozen calibration changed")
 PY
+python3 -m meshpay.analysis.payment_delivery "$CAL" --output "$FINAL/payment_delivery_mobile2"
+python3 -m meshpay.analysis.payment_delivery "$DEV" --output "$FINAL/payment_delivery_mobile2_seed21"
 for CASE in mobile2_seed22 mobile2_seed23 mobile2_seed24; do
   python3 -m meshpay.analysis.payment_delivery "$FINAL/emulation/$CASE" --output "$FINAL/payment_delivery_$CASE"
 done
 python3 -m meshpay.analysis.capacity_service "${COMMON[@]}" "$FINAL/emulation/mobile2_seed22" "$FINAL/emulation/mobile2_seed23" "$FINAL/emulation/mobile2_seed24" --output "$FINAL/evaluation_results.json"
-echo "Final comparison: $FINAL/evaluation_results.json"
+python3 -m meshpay.analysis.final_performance_figures "$FINAL"
+echo "Final comparison: $FINAL/final_comparison.csv"
