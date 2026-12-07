@@ -6,7 +6,7 @@ import hashlib
 import json
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterable, List
 
 
 @dataclass
@@ -87,5 +87,5 @@ class Bundle:
         if node not in self.hops:
             self.hops.append(node)
 
-    def is_delivered_to(self, node: str) -> bool:
-        return self.dst == node
+    def is_delivered_to(self, node: str, endpoint_groups: Iterable[str] = ()) -> bool:
+        return self.dst == node or self.dst in endpoint_groups

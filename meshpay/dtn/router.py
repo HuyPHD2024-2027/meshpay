@@ -16,7 +16,7 @@ import time
 import uuid
 import zlib
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from meshpay.dtn import config
 from meshpay.dtn.bundle import Bundle
@@ -88,11 +88,13 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
         trace_role: str = "unknown",
         max_store_bundles: int = 0,
         max_store_bytes: int = 0,
+        endpoint_groups: Iterable[str] = (),
     ) -> None:
         if discovery_mode not in {"adhoc", "mesh"}:
             raise ValueError("discovery_mode must be one of: adhoc, mesh")
 
         self.node             = node
+        self.endpoint_groups: frozenset[str] = frozenset(g for g in endpoint_groups if g)
         self.store            = BundleStore(
             store_path,
             max_bundles=max_store_bundles,
@@ -272,6 +274,10 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
     # ------------------------------------------------------------------
     # Bundle serialisation
     # ------------------------------------------------------------------
+
+    def is_local_destination(self, bundle: Bundle) -> bool:
+        """Return True if this node or one of its subscribed BPv7 group EIDs is the bundle destination."""
+        return bundle.is_delivered_to(self.node, self.endpoint_groups)
 
     def bundle_to_wire(self, bundle: Bundle, peer_node: str) -> dict:
         """Serialise a bundle for transmission (override in subclasses)."""
@@ -555,7 +561,7 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
             "hops":       bundle.hops,
             "size_bytes": bundle.size_bytes,
         })
-        if bundle.is_delivered_to(self.node):
+        if self.is_local_destination(bundle):
             if self.store.mark_delivered(bundle, self.node):
                 self._emit_delivery_event(bundle)
 
@@ -980,6 +986,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--payload")
     parser.add_argument("--payload-json")
     parser.add_argument("--ttl", type=float, default=config.DEFAULT_BUNDLE_TTL)
+    parser.add_argument(
+        "--endpoint-group",
+        action="append",
+        default=[],
+        help="BPv7 group/multicast endpoint ID(s) subscribed by this router.",
+    )
     return parser.parse_args()
 
 
@@ -1038,6 +1050,7 @@ def main() -> None:
         delivery_socket=args.delivery_socket,
         trace_file=args.trace_file, trace_seed=args.trace_seed,
         trace_scenario=args.trace_scenario, trace_role=args.trace_role,
+        endpoint_groups=args.endpoint_group,
     )
     run_router(router)
 
