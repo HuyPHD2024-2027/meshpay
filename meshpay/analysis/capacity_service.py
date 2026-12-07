@@ -47,6 +47,31 @@ def candidates(samples,bins,rng,wait):
                 next_start[key]=s
 
 
+def empirical_candidates(samples,bins,rng,rates):
+    """Piecewise Poisson offered starts; admission is handled by simulate."""
+    for a,b in zip(samples,samples[1:]):
+        t,u=a["time"],b["time"]
+        if u<=t:
+            raise ValueError("non-increasing samples")
+        pos=a["positions"]
+        if u-t>2.5 or len(pos)!=24 or a.get("missing"):
+            continue
+        for n in sorted(pos):
+            for m in sorted(pos):
+                if n==m:
+                    continue
+                k=int(math.dist(pos[n],pos[m])//10)
+                pool=bins.get(k)
+                rate=rates.get(k,0.)
+                if not pool or rate<=0:
+                    continue
+                s=t+rng.expovariate(rate)
+                while s<u:
+                    duration,ok=rng.choice(pool)
+                    yield s,duration,n,m,ok
+                    s+=rng.expovariate(rate)
+
+
 def simulate(payments,weights,attempts,end,out_limit,in_limit,batch,gap):
     """All payments share node inventories and communication slots.
 
@@ -133,7 +158,7 @@ def simulate(payments,weights,attempts,end,out_limit,in_limit,batch,gap):
     return confirmed,dict(counts)
 
 
-def evaluate(run,bins,deadline,trials,wait,batch,gap):
+def evaluate(run,bins,deadline,trials,wait,batch,gap,rates=None):
     b=json.loads((run/"benchmark.json").read_text())
     timing=b["timing"]
     q=b["weighted_quorum"]
@@ -156,7 +181,8 @@ def evaluate(run,bins,deadline,trials,wait,batch,gap):
     totals=Counter()
     for i in range(trials):
         predicted,counts=simulate(payments,weights,
-            candidates(samples,bins,random.Random(10000+i),wait),
+            (candidates(samples,bins,random.Random(10000+i),wait) if rates is None
+             else empirical_candidates(samples,bins,random.Random(10000+i),rates)),
             timing["ended_at"],cfg["max_parallel_exchanges"],cfg["max_inbound_exchanges"],batch,gap)
         predictions.extend(predicted.get(p["order_id"]) for p in cohort)
         totals.update(counts)
@@ -185,17 +211,28 @@ def main():
     parser.add_argument("--deadline",type=float,default=60.)
     parser.add_argument("--trials",type=int,default=10)
     parser.add_argument("--wait",type=float,default=2.)
+    parser.add_argument("--service-calibration",type=Path,help="Use measured offered intensities instead of fixed wait")
     parser.add_argument("--batch",type=int,default=32)
     parser.add_argument("--certificate-gap",type=float,default=.001261549)
     args=parser.parse_args()
     if args.trials<1 or args.batch<1 or args.deadline<=0 or args.wait<0 or args.certificate_gap<0 or not all(map(math.isfinite,(args.deadline,args.wait,args.certificate_gap))):
         parser.error("invalid model parameters")
     bins=load_service(args.calibration)
-    report=dict(calibration_sha256=hashlib.sha256(args.calibration.read_bytes()).hexdigest(),
-        deadline_s=args.deadline,trials=args.trials,wait_s=args.wait,batch=args.batch,
+    rates=None
+    calibration_hash=None
+    if args.service_calibration:
+        raw=args.service_calibration.read_bytes()
+        calibration_hash=hashlib.sha256(raw).hexdigest()
+        rates={int(k):float(v["offered_rate"]) for k,v in json.loads(raw)["bins"].items()}
+        if any(not math.isfinite(v) or v<0 for v in rates.values()):
+            raise ValueError("invalid offered intensity")
+    report=dict(service_calibration_sha256=calibration_hash,
+        offered_rates=rates,unsupported_offered_rate_bins=sorted(k for k,v in (rates or {}).items() if v>0 and k not in bins),
+        calibration_sha256=hashlib.sha256(args.calibration.read_bytes()).hexdigest(),
+        deadline_s=args.deadline,trials=args.trials,wait_s=args.wait if rates is None else None,batch=args.batch,
         certificate_gap_s=args.certificate_gap,
-        runs=[evaluate(r,bins,args.deadline,args.trials,args.wait,args.batch,args.certificate_gap) for r in args.runs],
-        scope="Development-only scenario-conditioned model. Generic FIFO replication, shared workload, outbound/inbound attempt slots (not persistent session occupancy), count cap per direction, no byte cap or certificate/background traffic, no expiry or pruning, zero signing delay. Independent candidate schedules and empirical admitted exchange samples are proxies. Rejected candidates retry only at next scheduled opportunity. No fitted confirmation-count parameters. Not an independent validation.")
+        runs=[evaluate(r,bins,args.deadline,args.trials,args.wait,args.batch,args.certificate_gap,rates) for r in args.runs],
+        scope="Development-only scenario-conditioned model. Generic FIFO replication, shared workload, outbound/inbound attempt slots (not persistent session occupancy), count cap per direction, no byte cap or certificate/background traffic, no expiry or pruning, zero signing delay. Independent candidate schedules and empirical admitted exchange samples are proxies. With service calibration, offered starts follow piecewise Poisson intensities, not a measured renewal law; unsupported bins are skipped. Novel admission rates are diagnostic only, not inferred batch capacities. Rejected candidates retry only at next scheduled opportunity. No fitted confirmation-count parameters. Not an independent validation.")
     with args.output.open("x") as stream:
         json.dump(report,stream,indent=2,allow_nan=False)
         stream.write("\n")
