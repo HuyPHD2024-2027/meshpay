@@ -44,6 +44,7 @@ _BATCHABLE_PAYLOAD_TYPES = {
     "signed_transfer_order",
     "confirmation_order",
 }
+AUTHORITIES_GROUP_EID = "group:authorities"
 
 
 class MeshPayRuntime:
@@ -435,6 +436,7 @@ class MeshPayRuntime:
         info(f"*** DTN neighbour discovery mode: {self.medium}\n")
 
         peer_table = self.peer_table()
+        authority_names = {a.name for a in self.authorities}
 
         for node in self.nodes:
             store = self.store_for(node.name)
@@ -458,10 +460,17 @@ class MeshPayRuntime:
                               f"--trace-seed {self.trace_seed} --trace-scenario {shlex.quote(self.trace_scenario_id)} "
                               f"--trace-role {shlex.quote(role)} ")
 
+            group_args = (
+                f"--endpoint-group {shlex.quote(AUTHORITIES_GROUP_EID)} "
+                if node.name in authority_names
+                else ""
+            )
+
             cmd = (
                 f"exec env {env_prefix} "
                 f"python3 {shlex.quote(str(self.router_file))} "
                 f"--node {shlex.quote(node.name)} "
+                f"{group_args}"
                 f"{trace_args}"
                 f"--store {shlex.quote(str(store))} "
                 f"--control-socket {shlex.quote(str(self.control_socket_for(node.name)))} "
@@ -758,12 +767,19 @@ class MeshPayRuntime:
                 **dict(payload.get("_meshpay_route", {})),
                 "authority_targets": selected_names,
             }
-            for authority_name in selected_names:
+            if len(selected_names) > 1 and set(selected_names) == set(authority_by_name):
                 self.enqueue_payload(
                     src_name=src_name,
-                    dst_name=authority_name,
+                    dst_name=AUTHORITIES_GROUP_EID,
                     payload=payload,
                 )
+            else:
+                for authority_name in selected_names:
+                    self.enqueue_payload(
+                        src_name=src_name,
+                        dst_name=authority_name,
+                        payload=payload,
+                    )
 
     def enqueue_payload(self, src_name: str, dst_name: str, payload: dict) -> None:
         """Queue compatible logical payloads into a short DTN batch.

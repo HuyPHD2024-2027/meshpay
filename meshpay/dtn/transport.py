@@ -262,9 +262,12 @@ class TCPExchangeMixin:
                 if not request.get("contact_continuation"):
                     self.observe_peer_summary(peer_node, request)
 
+                # Retain all stored/delivered bundle IDs in local_ids so the peer
+                # does not re-transmit already-delivered bundles on subsequent contacts
+                # or continuous-contact rounds, while keeping local_bundles filtered
+                # to relay-visible bundles for outbound forwarding.
                 local_bundles, local_ids = self.store.snapshot()
                 local_bundles = self._relay_visible_bundles(local_bundles, peer_node)
-                local_ids = {b.bundle_id for b in local_bundles}
                 bundles_for_peer = self._bounded_bundles(
                     self.select_bundles_for_peer(
                         peer_ids, peer_node, local_snapshot=local_bundles

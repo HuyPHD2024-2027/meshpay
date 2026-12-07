@@ -273,6 +273,7 @@ def main() -> None:
         delivery_socket=args.delivery_socket,
         trace_file=args.trace_file, trace_seed=args.trace_seed,
         trace_scenario=args.trace_scenario, trace_role=args.trace_role,
+        endpoint_groups=args.endpoint_group,
     )
     run_router(router)
 
