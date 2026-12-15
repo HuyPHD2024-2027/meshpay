@@ -88,7 +88,7 @@ def test_contact_defaults_and_explicit_opt_out(monkeypatch):
 
 
 def test_attack_disables_unverified_pruning_by_default(monkeypatch):
-    args = ["benchmark", "--routing", "epidemic", "--attack", "packetloss"]
+    args = ["benchmark", "--routing", "epidemic", "--attack", "packetloss", "--duration", "300"]
     monkeypatch.setattr(sys, "argv", args)
     config = benchmark.build_config(benchmark.parse_args())
     assert config.continuous_contact is True

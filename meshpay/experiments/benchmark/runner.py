@@ -366,6 +366,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--run-fingerprint", default=None, help=argparse.SUPPRESS)
 
     parser.add_argument("--trace", action="store_true", help="Write explicit observational protocol/transport traces.")
+    parser.add_argument("--relay-through-settle", action="store_true",
+                        help="Apply a full-duration relay policy before submissions until settlement ends.")
     parser.add_argument("--relay-policy", choices=["honest", "drop_all", "drop_transfer_order", "drop_signed_transfer_order", "probabilistic_drop", "delay"], default="honest")
     parser.add_argument("--relay-probability", type=float, default=0.0)
     parser.add_argument("--relay-delay-s", type=float, default=0.0)
@@ -472,6 +474,7 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         max_voting_power_share=args.max_voting_power_share,
         byzantine_config=(Path(args.byzantine_config) if args.byzantine_config else None),
         run_fingerprint=args.run_fingerprint,
+        relay_through_settle=args.relay_through_settle,
         relay_policy=args.relay_policy,
         relay_probability=args.relay_probability,
         relay_delay_s=args.relay_delay_s,
@@ -758,6 +761,8 @@ def run_payment_traffic(
     info(f"*** Payment rate:            {config.payment_rate} tx/s\n")
     info(f"*** Traffic duration:        {traffic_duration:.2f}s\n")
 
+    if config.relay_through_settle:
+        attack_controller.begin_persistent_relay()
     started_at = time.time()
     traffic_deadline = started_at + traffic_duration
     runtime.configure_byzantine_phase_schedule(
@@ -781,7 +786,7 @@ def run_payment_traffic(
         stats_collector.start()
         collector_started = True
 
-        if attack_controller is not None:
+        if attack_controller is not None and not config.relay_through_settle:
             attack_controller.start(started_at)
 
         traffic_lock = threading.Lock()
@@ -1117,12 +1122,14 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
             info(f"*** Warm-up: waiting {config.warmup:.2f}s\n")
             time.sleep(config.warmup)
 
-        started_at, traffic_ended_at, stats_collector = run_payment_traffic(
-            runtime=runtime,
-            clients=clients,
-            config=config,
-            attack_controller=attack_controller,
-        )
+        from meshpay.experiments.mobility.direct_probe import probe_session
+        with probe_session(runtime, config, trace_enabled):
+            started_at, traffic_ended_at, stats_collector = run_payment_traffic(
+                runtime=runtime,
+                clients=clients,
+                config=config,
+                attack_controller=attack_controller,
+            )
 
         settle_started_at = time.time()
         if config.settle_time > 0:
@@ -1130,6 +1137,8 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
             time.sleep(config.settle_time)
 
         ended_at = time.time()
+        if config.relay_through_settle:
+            attack_controller.end_persistent_relay()
 
         if stats_collector is not None:
             stats_collector.stop()

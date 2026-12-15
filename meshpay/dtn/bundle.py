@@ -28,6 +28,7 @@ class Bundle:
     ttl: float
     hops: List[str] = field(default_factory=list)
     size_bytes: int = 0
+    direct_only: bool = False
 
     @classmethod
     def create(
@@ -74,10 +75,14 @@ class Bundle:
             ttl=float(data["ttl"]),
             hops=list(data.get("hops", [])),
             size_bytes=int(data.get("size_bytes", 0)),
+            direct_only=data.get("direct_only") is True,
         )
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if not self.direct_only:
+            del data["direct_only"]
+        return data
 
     def expired(self, now: float | None = None) -> bool:
         current = time.time() if now is None else now

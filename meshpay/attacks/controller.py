@@ -118,6 +118,26 @@ class BenchmarkAttack(AttackLifecycle):
         self._last_isolation_reachability_sample: dict | None = None
         self._cleanup_lock = threading.RLock()
 
+    def begin_persistent_relay(self) -> None:
+        """Synchronously await every station acknowledgement before timing traffic."""
+        if self.attack_type != "relay":
+            raise ValueError("Persistent policy requires a relay experiment")
+        self.relay_through_settle = True
+        self.runtime.record_event({"event": "attack_configured", **self.metadata()})
+        try:
+            self._set_relay_active(True)
+        except Exception as exc:
+            self.runtime.record_event({"event": "attack_failed", "error": str(exc)})
+            self._set_relay_active(False)
+            raise
+        self.runtime.record_event({"event": "attack_started", **self.metadata()})
+        self.write_metadata()
+
+    def end_persistent_relay(self) -> None:
+        self._set_relay_active(False)
+        self.runtime.record_event({"event": "attack_stopped", **self.metadata()})
+        self.write_metadata()
+
     def _set_relay_active(self, active: bool) -> None:
         config = {"policy": self.relay_config.policy, "probability": self.relay_config.probability,
                   "delay_s": self.relay_config.delay_s, "seed": self.relay_config.seed}
@@ -131,6 +151,7 @@ class BenchmarkAttack(AttackLifecycle):
         primary = self.target_plan.get("primary") or {}
         return {
             "attack": self.attack_type,
+            **({"relay_through_settle": True} if getattr(self, "relay_through_settle", False) else {}),
             "relay_policy": self.relay_config.policy if self.attack_type == "relay" else None,
             "relay_probability": self.relay_config.probability if self.attack_type == "relay" else None,
             "relay_delay_s": self.relay_config.delay_s if self.attack_type == "relay" else None,

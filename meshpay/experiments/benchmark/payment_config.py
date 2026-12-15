@@ -98,6 +98,7 @@ class MeshPayBenchmarkConfig:
     bw_mhz: int = 20
     radio_model_version: int = 1
     radio_aggregate_limit: int = 16
+    relay_through_settle: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -150,6 +151,11 @@ class MeshPayBenchmarkConfig:
             )
         from meshpay.attacks.relay_policy import RelayPolicyConfig
         RelayPolicyConfig(self.relay_policy, self.relay_probability, self.relay_delay_s, self.seed)
+        if self.relay_through_settle and (
+            self.attack != "relay" or self.attack_tpre or self.attack_tpost
+            or self.attack_tatk != self.duration
+        ):
+            raise ValueError("--relay-through-settle requires a full-duration relay window with zero pre/post")
         if self.attack == "relay" and self.relay_policy == "honest":
             raise ValueError("--attack relay requires a non-honest --relay-policy")
         if self.attack != "relay" and self.relay_policy != "honest":

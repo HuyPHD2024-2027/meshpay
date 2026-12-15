@@ -51,6 +51,13 @@ class TCPExchangeMixin:
         radio_session = getattr(writer, "radio_session", None)
         if radio_session is not None:
             radio_session.message("send", msg, size)
+            if msg.get("type") == "bundle_batch":
+                for item in msg["bundles"]:
+                    if item.get("direct_only"):
+                        self.record_event({"event": "direct_batch_written",
+                                           "bundle_id": item["bundle_id"],
+                                           "batch_bytes": size,
+                                           "session_round": radio_session.ordinal})
         return size
 
     def _recv(self, reader) -> Tuple[dict, int]:

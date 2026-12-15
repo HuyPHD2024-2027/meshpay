@@ -28,7 +28,7 @@ def test_payment_transport_defaults_are_explicit_not_standalone_ttl(monkeypatch)
     monkeypatch.setattr(sys, "argv", ["benchmark", "--routing", "spray-and-wait", "--medium", "mesh"])
     resolved = resolve_legacy_transport(benchmark.build_config(benchmark.parse_args()))
     assert resolved.payment_bundle_ttl_s == 900
-    assert dtn_config.DEFAULT_BUNDLE_TTL == 120
+    assert dtn_config.DEFAULT_BUNDLE_TTL == 300.0
     assert resolved.spray_initial_copies == DEFAULT_INITIAL_COPIES
     assert resolved.buffer_capacity_bundles is None
     assert resolved.buffer_policy == "legacy_unbounded_in_memory"

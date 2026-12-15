@@ -296,6 +296,8 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
     def _relay_visible_bundles(self, bundles: List[Bundle], peer_node: str) -> List[Bundle]:
         visible = []
         for bundle in bundles:
+            if bundle.direct_only and bundle.dst != peer_node:
+                continue
             if bundle.dst == self.node or bundle.expired():
                 continue
             wire_bytes = (len(_encode_message({"type": "bundle_batch", "bundles": [bundle.to_dict()]}).encode("utf-8"))
