@@ -16,19 +16,19 @@ nodes buffer bundles and forward them opportunistically when a contact window op
 
 | Concept | MeshPay Implementation |
 |---------|------------------------|
-| Bundle | `dtn/bundle.py`: payload + destination + metadata |
-| Store | `dtn/store.py`: file-based persistence, indexed by bundle ID |
-| Exchange | `dtn/router.py`: peer contact → summary vector → missing bundles transferred |
-| Delivery | `dtn/router.py`: IPC socket write to localhost:46666 when destination = self |
+| Bundle | `meshpay/dtn/bundle.py`: payload + destination + metadata |
+| Store | `meshpay/dtn/store.py`: file-based persistence, indexed by bundle ID |
+| Exchange | `meshpay/dtn/router.py`: peer contact → summary vector → missing bundles transferred |
+| Delivery | `meshpay/dtn/router.py`: IPC socket write to localhost:46666 when destination = self |
 | Routing policy | Determines *which* bundles to forward to *which* peers |
 
 ### Routing protocols
 
 | Protocol | File | Behaviour |
 |----------|------|-----------|
-| Epidemic | `dtn/epidemic.py` | Forward everything to everyone (maximum delivery, high overhead) |
-| PRoPHET | `dtn/prophet.py` | Forward based on delivery predictability (P-values updated on contact) |
-| Spray-and-Wait | `dtn/spray_and_wait.py` | Spray L copies, then wait until direct contact with destination |
+| Epidemic | `meshpay/dtn/routing/epidemic.py` | Forward everything to everyone (maximum delivery, high overhead) |
+| PRoPHET | `meshpay/dtn/routing/prophet.py` | Forward based on delivery predictability (P-values updated on contact) |
+| Spray-and-Wait | `meshpay/dtn/routing/spray_and_wait.py` | Spray L copies, then wait until direct contact with destination |
 
 ### IPC delivery socket
 The DTN router binds `127.0.0.1:46666` per node. When a bundle arrives for this node's
@@ -68,7 +68,7 @@ Step 7  — Authorities update their off-chain account state
 ### Virtual accounts
 Physical Mininet-WiFi stations (sta1 … sta6) each host N virtual accounts (sta1/u00001, etc.).
 A single `payment.log` collects events from all virtual accounts on all physical stations.
-The benchmark traffic generator (`meshpay/benchmark/traffic.py`) picks random sender/recipient
+The benchmark traffic generator (`meshpay/experiments/benchmark/traffic.py`) picks random sender/recipient
 pairs from the virtual account pool.
 
 ---
@@ -92,7 +92,7 @@ Packet loss is applied by iptables, not by wmediumd signal attenuation.
 
 ### Key Mininet-WiFi constraints
 - Operations on node objects (e.g., `node.cmd()`) are **not thread-safe**.
-  Always use `safe_node_cmd(node, cmd)` from `meshpay/mininet_cmd.py`.
+  Always use `safe_node_cmd(node, cmd)` from `meshpay/network/mininet.py`.
 - The CLI (`Mininet-WiFi>`) is blocked during benchmarks. Use log files instead.
 - Node cleanup (`sudo mn -c`) must be run between benchmark runs.
 
@@ -101,7 +101,7 @@ Packet loss is applied by iptables, not by wmediumd signal attenuation.
 ## 4. Packet-Loss Attack
 
 ### Mechanism
-`attacks/packet_loss.py` installs `iptables` DROP rules in the INPUT and OUTPUT chains
+`meshpay/attacks/packet_loss.py` installs `iptables` DROP rules in the INPUT and OUTPUT chains
 of selected target nodes:
 
 ```bash
@@ -279,7 +279,7 @@ for run_dir in ['002_c6_a4_r1000_rate10_mmesh_rtEpi_attPL_loss0p25']:
 ```bash
 python3 scripts/plot_loss_impact.py \
   logs/benchmarks/epidemic_loss_seed_21/summary.json \
-  -o figures/epidemic_loss/
+  -o results/figures/epidemic_loss/
 ```
 
 ---

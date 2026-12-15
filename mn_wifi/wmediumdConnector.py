@@ -12,7 +12,7 @@ import tempfile
 from sys import version_info as py_version_info
 from time import sleep
 
-import pkg_resources
+import importlib.resources
 from mininet.log import info, debug
 
 
@@ -121,6 +121,17 @@ class set_interference(object):
                 posX, posY, posZ)
         configstr += '\n\t);\n\tfading_coefficient = %d;' % fading_cof
         configstr += '\n\tnoise_threshold = %d;' % noise_th
+        # PMSR/FTM two-state ranging-error model (only when enabled)
+        if (kwargs.get('pmsr_sigma') or kwargs.get('pmsr_nlos_prob')
+                or kwargs.get('pmsr_crlb_alpha')):
+            configstr += '\n\tpmsr_sigma_m = %.4f;' % kwargs.get('pmsr_sigma', 0.0)
+            configstr += '\n\tpmsr_crlb_alpha = %.4f;' % kwargs.get('pmsr_crlb_alpha', 0.0)
+            configstr += '\n\tpmsr_nlos_prob = %.4f;' % kwargs.get('pmsr_nlos_prob', 0.0)
+            configstr += '\n\tpmsr_nlos_bias_m = %.4f;' % kwargs.get('pmsr_nlos_bias', 0.0)
+            configstr += '\n\tpmsr_seed = %d;' % kwargs.get('pmsr_seed', 1)
+            # B_rms/B is a divisor in the CRLB; leave wmediumd's default unless set
+            if kwargs.get('pmsr_brms_ratio'):
+                configstr += '\n\tpmsr_brms_ratio = %.4f;' % kwargs['pmsr_brms_ratio']
         configstr += '\n\tisnodeaps = ('
         first_isnodeap = True
         for isnodeap in isnodeaps:
@@ -144,8 +155,8 @@ class set_interference(object):
                          (ppm.nFloors, ppm.lF, ppm.pL)
         elif ppm.model == 'logDistance':
             configstr += ');\n\tmodel_name = "log_distance";' \
-                         '\n\tpath_loss_exp = %.1f;\n\txg = 0.0;\n};' \
-                         % ppm.exp
+                         '\n\tpath_loss_exp = %.1f;\n\txg = %.1f;\n};' \
+                         % (ppm.exp, ppm.xg)
         elif ppm.model == 'twoRayGround':
             configstr += ');\n\tmodel_name = "two_ray_ground";' \
                          '\n\tsL = %d;\n};' % ppm.sL
@@ -153,6 +164,11 @@ class set_interference(object):
             configstr += ');\n\tmodel_name = "log_normal_shadowing";' \
                          '\n\tpath_loss_exp = %.1f;\n\tsL = %d;\n};' \
                          % (ppm.exp, ppm.sL)
+        elif ppm.model == 'nakagami':
+            configstr += ');\n\tmodel_name = "nakagami";' \
+                         '\n\tm = %.2f;\n\tpath_loss_exp = %.1f;' \
+                         '\n\txg = %.1f;\n};' \
+                         % (ppm.m, ppm.exp, ppm.xg)
         else:
             configstr += ');\n\tmodel_name = "free_space";\n\tsL = %d;\n};' \
                          % ppm.sL
@@ -164,6 +180,7 @@ class WStarter(object):
 
     wmd_logfile = None
     wmd_config_name = None
+    active_process = None
 
     def __init__(self, **kwargs):
         self.default_auto_errprob = 1.0
@@ -178,7 +195,7 @@ class WStarter(object):
     def start(self, **kwargs):
         """Start the wmediumd daemon"""
 
-        parameters = ['-l', '0', '-s']
+        parameters = ['-l', str(kwargs.get('log_level', 0)), '-s']
         kwargs['parameters'] = parameters
 
         if wmediumd_mode.mode == 4:
@@ -189,11 +206,38 @@ class WStarter(object):
         if wm == 0:
             self.is_initialized = True
             self.initialize(**kwargs)
+            self._wait_for_wmediumd_socket()
             w_server.connect()
         else:
             info('*** Wmediumd is being used, but it is not installed.\n' \
                  '*** Please install Wmediumd with sudo util/install.sh -l.\n')
             exit(1)
+
+    def _raise_if_wmediumd_exited(self):
+        if self.wmd_process is None:
+            return
+        rc = self.wmd_process.poll()
+        if rc is None:
+            return
+        log_text = ""
+        try:
+            if WStarter.wmd_logfile is not None:
+                WStarter.wmd_logfile.flush()
+                with open(WStarter.wmd_logfile.name, "r", errors="replace") as lf:
+                    log_text = lf.read()
+        except OSError:
+            pass
+        raise WmediumdException(
+            f"wmediumd exited with code {rc}: {log_text.strip()}"
+        )
+
+    def _wait_for_wmediumd_socket(self, polls: int = 40, interval_s: float = 0.05):
+        for _ in range(polls):
+            self._raise_if_wmediumd_exited()
+            if os.path.exists(w_cst.SOCKET_PATH):
+                return
+            sleep(interval_s)
+        self._raise_if_wmediumd_exited()
 
     def initialize(self, **kwargs):
         """
@@ -318,9 +362,8 @@ class WStarter(object):
             if wmediumd_mode.mode is w_cst.SNR_MODE \
                     or wmediumd_mode.mode is w_cst.INTERFERENCE_MODE:
                 cmdline.append("-x")
-                per_data_file = \
-                    pkg_resources.resource_filename(
-                        'mn_wifi', 'data/signal_table_ieee80211')
+                ref = importlib.resources.files('mn_wifi') / 'data/signal_table_ieee80211'
+                per_data_file = str(ref)
                 cmdline.append(per_data_file)
         cmdline[1:1] = kwargs['parameters']
         WStarter.wmd_logfile = tempfile.NamedTemporaryFile(prefix='mn_wmd_log_',
@@ -330,10 +373,23 @@ class WStarter(object):
         #if self.is_managed:
         #    cmdline[0:0] = ["nohup"]
 
+        if os.path.exists(w_cst.SOCKET_PATH):
+            try:
+                probe = subprocess.run(
+                    ['pgrep', '-x', 'wmediumd'],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                if probe.returncode != 0:
+                    os.unlink(w_cst.SOCKET_PATH)
+            except OSError:
+                pass
+
         self.wmd_process = subprocess.Popen(cmdline, shell=False,
                                             stdout=WStarter.wmd_logfile,
                                             stderr=subprocess.STDOUT,
                                             preexec_fn=os.setpgrp)
+        WStarter.active_process = self.wmd_process
         self.is_connected = True
 
 

@@ -1,0 +1,117 @@
+--- a/wmediumd/wmediumd.c
++++ b/wmediumd/wmediumd.c
+@@ -114,7 +114,7 @@
+ 		"\"unicast_frames_retried\":%llu,"
+ 		"\"hidden_collision_retry_attempts\":%llu,"
+ 		"\"hidden_collision_frame_drops\":%llu,"
+-		"\"same_range_slot_collision_model\":false,"
++		"\"same_range_slot_collision_model\":%s,"
+ 		"\"rx_dropped_interference\":%llu,\"rx_dropped_per\":%llu,"
+ 		"\"rx_dropped_cca\":%llu,"
+ 		"\"spatial_reuse\":%s,\"spatial_reuse_cca_dbm\":%d,"
+@@ -130,6 +130,7 @@
+ 		(unsigned long long)ctx->stat_unicast_frames_retried,
+ 		(unsigned long long)ctx->stat_hidden_collision_retry_attempts,
+ 		(unsigned long long)ctx->stat_hidden_collision_frame_drops,
++		ctx->radio_v2 ? "true" : "false",
+ 		(unsigned long long)ctx->stat_rx_dropped_interference,
+ 		(unsigned long long)ctx->stat_rx_dropped_per,
+ 		(unsigned long long)ctx->stat_rx_dropped_cca,
+@@ -212,8 +213,10 @@
+ 	return 0;
+ }
+ 
++static void native_radio_rearm(struct wmediumd *ctx);
+ void rearm_timer(struct wmediumd *ctx)
+ {
++	if (ctx->radio_v2) { native_radio_rearm(ctx); return; }
+ 	struct timespec min_expires;
+ 	struct itimerspec expires;
+ 	struct station *station;
+@@ -420,9 +423,12 @@
+         dest-> medium_id = medium_id;
+     }
+ }
++#include "wmediumd_radio_v2.inc"
++
+ void queue_frame(struct wmediumd *ctx, struct station *station,
+ 		 struct frame *frame)
+ {
++	if (ctx->radio_v2) { native_radio_enqueue(ctx,station,frame); return; }
+ 	struct ieee80211_hdr *hdr = (void *)frame->data;
+ 	u8 *dest = hdr->addr1;
+ 	struct timespec now, target;
+@@ -1024,6 +1030,16 @@
+ 
+ void deliver_expired_frames(struct wmediumd *ctx)
+ {
++	if (ctx->radio_v2) {
++		struct radio_adapter *a=ctx->radio_v2;
++		int64_t now=radio_clock();
++		radio_run(&a->model,now);
++		if (now/1000000000 != ctx->last_stats_flush_sec) {
++			ctx->last_stats_flush_sec=now/1000000000;
++			flush_wmediumd_stats(ctx);
++		}
++		return;
++	}
+ 	struct timespec now, _diff;
+ 	struct station *station;
+ 	struct list_head *l,*rand_it,*rand_start;
+@@ -1516,6 +1532,7 @@
+ 	ctx.trace_fp = NULL;
+ 	ctx.stats_file = NULL;
+ 	ctx.last_stats_flush_sec = 0;
++	ctx.radio_v2 = NULL;
+ 	ctx.stat_frames_queued = 0;
+ 	ctx.stat_unicast_data_queued = 0;
+ 	ctx.stat_unicast_data_acked = 0;
+@@ -1540,7 +1557,7 @@
+ 			print_help(EXIT_SUCCESS);
+ 			break;
+ 		case 'V':
+-			printf("wmediumd v%s (+wifi6-ax5+trace+collision-counters) - a wireless medium simulator "
++			printf("wmediumd v%s (+wifi6-ax5+trace+collision-counters+contention-v2) - a wireless medium simulator "
+ 			       "for mac80211_hwsim\n", VERSION_STR);
+ 			exit(EXIT_SUCCESS);
+ 			break;
+@@ -1685,6 +1702,7 @@
+ 		  sock_event_cb, &ctx);
+ 	event_add(&ev_cmd, NULL);
+ 
++	if (native_radio_init(&ctx)<0) { fprintf(stderr,"Invalid contention-v2 configuration\n"); return EXIT_FAILURE; }
+ 	/* setup timers */
+ 	ctx.timerfd = timerfd_create(CLOCK_MONOTONIC, 0);
+ 	clock_gettime(CLOCK_MONOTONIC, &ctx.intf_updated);
+@@ -1721,6 +1739,10 @@
+ 	free(ctx.sock);
+ 	free(ctx.cb);
+ 	free(ctx.intf);
++	if (ctx.radio_v2) {
++		struct radio_adapter *a=ctx.radio_v2;
++		if (a->trace) { gzprintf(a->trace,"{\"schema_version\":2,\"event\":\"end\",\"pending\":%s}\n",a->model.jobs?"true":"false"); gzclose(a->trace); }
++	}
+ 	free(ctx.per_matrix);
+ 
+ 	return EXIT_SUCCESS;
+--- a/wmediumd/wmediumd.h
++++ b/wmediumd/wmediumd.h
+@@ -202,6 +202,7 @@
+ 	int (*get_fading_signal)(struct wmediumd *);
+ 
+ 	u8 log_lvl;
++	void *radio_v2;
+ 	bool wifi6_ax5;
+ 	int wifi6_bw_mhz;
+ 	int wifi6_mcs;
+--- a/wmediumd/Makefile
++++ b/wmediumd/Makefile
+@@ -8,7 +8,7 @@
+ NL3xFOUND := $(shell $(PKG_CONFIG) --atleast-version=3.2 libnl-3.0 && echo Y)
+ 
+ CFLAGS = -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -O2
+-LDFLAGS = -levent -lm
++LDFLAGS = -levent -lm -lz
+ 
+ ifeq ($(NL2FOUND),Y)
+ CFLAGS += -DCONFIG_LIBNL20

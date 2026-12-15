@@ -19,7 +19,7 @@ def topology(args):
                        wmediumd_mode=interference, config4addr=True)
 
     info("*** Creating nodes\n")
-    ap1 = net.addAccessPoint('ap1', ssid="ap1-ssid", mode="g",
+    ap1 = net.addAccessPoint('ap1', cssid="ap1-ssid", mode="g",
                              channel="1", position='30,30,0')
     ap2 = net.addAccessPoint('ap2', ssid="ap2-ssid", mode="g",
                              channel="1", position='40,60,0')

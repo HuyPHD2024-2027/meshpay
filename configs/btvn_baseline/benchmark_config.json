@@ -1,0 +1,299 @@
+{
+  "accounts_per_station": 100,
+  "amount": 1,
+  "area_height": 120.0,
+  "area_width": 180.0,
+  "attack": "none",
+  "attack_load_rate": 0.0,
+  "attack_loss_probability": 0.1,
+  "attack_target_count": "auto",
+  "attack_target_plan": {
+    "attack": "none",
+    "catalog": [
+      {
+        "actor_class": "honest",
+        "name": "sta1",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta2",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta3",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta4",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta5",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta6",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta7",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta8",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta9",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta10",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta11",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta12",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta13",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta14",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta15",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta16",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta17",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta18",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta19",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "sta20",
+        "role": "user"
+      },
+      {
+        "actor_class": "honest",
+        "name": "auth1",
+        "role": "authority"
+      },
+      {
+        "actor_class": "honest",
+        "name": "auth2",
+        "role": "authority"
+      },
+      {
+        "actor_class": "honest",
+        "name": "auth3",
+        "role": "authority"
+      },
+      {
+        "actor_class": "honest",
+        "name": "auth4",
+        "role": "authority"
+      },
+      {
+        "actor_class": "honest",
+        "name": "auth5",
+        "role": "authority"
+      },
+      {
+        "actor_class": "honest",
+        "name": "auth6",
+        "role": "authority"
+      },
+      {
+        "actor_class": "honest",
+        "name": "auth7",
+        "role": "authority"
+      },
+      {
+        "actor_class": "honest",
+        "name": "auth8",
+        "role": "authority"
+      }
+    ],
+    "load_destination_authorities": null,
+    "load_sources": null,
+    "primary": null,
+    "schema_version": 1
+  },
+  "attack_tatk": 180.0,
+  "attack_tpost": 60.0,
+  "attack_tpre": 60.0,
+  "authorities": 8,
+  "byzantine": {
+    "authorities": {
+      "actors": {},
+      "byzantine": [],
+      "byzantine_weight_fraction": 0.0,
+      "byzantine_weight_units": 0,
+      "committee_digest": "139362886e5700ac8bf70c3a1aa958e04979e6423476c36c9b41741dcdc0d9c3",
+      "count": 0,
+      "epoch": 0,
+      "fraction": 0.0,
+      "honest": [
+        "auth1",
+        "auth2",
+        "auth3",
+        "auth4",
+        "auth5",
+        "auth6",
+        "auth7",
+        "auth8"
+      ],
+      "population": 8,
+      "profile": {
+        "activation": "always",
+        "behavior": "honest",
+        "delay_seconds": 0.0,
+        "parameters": {},
+        "probability": 1.0,
+        "rate_per_second": 0.0,
+        "role": "authority"
+      },
+      "requested": {
+        "mode": "fraction",
+        "value": 0.0
+      },
+      "total_weight_units": 1000000,
+      "weights": {
+        "auth1": 125000,
+        "auth2": 125000,
+        "auth3": 125000,
+        "auth4": 125000,
+        "auth5": 125000,
+        "auth6": 125000,
+        "auth7": 125000,
+        "auth8": 125000
+      }
+    },
+    "behavior_implementation": {
+      "authorities": "implemented",
+      "users": "implemented"
+    },
+    "schema_version": 1,
+    "seed": 20,
+    "source_config": null,
+    "users": {
+      "actors": {},
+      "byzantine": [],
+      "count": 0,
+      "fraction": 0.0,
+      "honest": [
+        "sta1",
+        "sta2",
+        "sta3",
+        "sta4",
+        "sta5",
+        "sta6",
+        "sta7",
+        "sta8",
+        "sta9",
+        "sta10",
+        "sta11",
+        "sta12",
+        "sta13",
+        "sta14",
+        "sta15",
+        "sta16",
+        "sta17",
+        "sta18",
+        "sta19",
+        "sta20"
+      ],
+      "population": 20,
+      "profile": {
+        "activation": "always",
+        "behavior": "honest",
+        "delay_seconds": 0.0,
+        "parameters": {},
+        "probability": 1.0,
+        "rate_per_second": 0.0,
+        "role": "user"
+      },
+      "requested": {
+        "mode": "fraction",
+        "value": 0.0
+      }
+    }
+  },
+  "byzantine_config": null,
+  "clean": false,
+  "clients": 20,
+  "duration": 180.0,
+  "initial_balance": 10000,
+  "isolation_loss_probability": 0.75,
+  "isolation_mode": "cut",
+  "isolation_reachable_power": 1.0,
+  "isolation_targets": null,
+  "keep_debug_logs": true,
+  "load_destination_composition": "honest",
+  "load_destination_count": "all",
+  "load_destination_targets": null,
+  "load_source_composition": "honest",
+  "log_dir": "/home/huydq/PHD2024-2027/meshpay/results/conditional_liveness/scale28/e0_bootstrap_seed20_attempt02",
+  "max_submit_workers": 2,
+  "max_velocity": 2.0,
+  "max_voting_power_share": 0.3,
+  "medium": "adhoc",
+  "min_velocity": 0.5,
+  "mobility_start": 1.0,
+  "network_sample_interval": 1.0,
+  "no_mobility": true,
+  "node_range": 30.0,
+  "payment_rate": 0.1,
+  "plot": false,
+  "propagation_exp": 3.5,
+  "relay_delay_s": 0.0,
+  "relay_policy": "honest",
+  "relay_probability": 0.0,
+  "relay_targets": null,
+  "routing": "spray-and-wait",
+  "run_fingerprint": null,
+  "seed": 20,
+  "settle_time": 120.0,
+  "static_topology": "compact_grid_28",
+  "target_composition": "honest",
+  "target_role": "both",
+  "warmup": 10.0,
+  "weight_epoch_size": 100
+}

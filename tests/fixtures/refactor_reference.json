@@ -1,0 +1,23 @@
+{
+  "payment_config": {
+    "MeshPayBenchmarkConfig": "8c6ecca499dc6d123677b657f6b35aa879341cc0f9aba038b161c0824c073866"
+  },
+  "scenarios": {
+    "station_params": "17d368b4f1481ccc05c2389febf58bd0c373ca766432e3a43a8cca54fbdfe488",
+    "build_initial_balances": "2715bbc5877918f8517ea4ac53e48bbeee0d8805bf91125a4567ad209cf5376f",
+    "create_meshpay_nodes": "40c949b167d4f5bea3ea2274f7df2f27084fdbcc6d7c1fb412a43592602b7cca",
+    "add_wireless_links": "2e943fb3f740661f4c0fc9849511419a03b260f56b41199c5e7555787ba1955c",
+    "configure_mobility": "f46753ecec3e2d305a935623253bfd49a32407f320c4da9665b8d3815cf0413c"
+  },
+  "collectors": {
+    "NetworkStatsCollector": "720690c3386fc6784875d78f8ef6fcf90753cae4538ab727a656bc7a9b9f60fe",
+    "RawNetworkStatsCollector": "21069e5cf7f983bccbee620a864629ed10f153f977a7f3991a462727e524cd0b"
+  },
+  "lifecycle": {
+    "start": "6162f957982cdbd7b0a2af49f50a5b6d4deabdeca2191673505dac3be0bbbcda",
+    "cleanup": "d542ef782d25d5d0e7e02e0bba5f96119695dcf4ca57773dfab726043e252f08",
+    "wait": "3bc2f0c1802be93eb00fd131c8d5b23b78dccf65c9e9a2432e5adb9ecf90881c",
+    "_sleep": "21affebbfed5b28ba3515a474bc01fd3492dc167c99bc1de5fd0a50803741ae3"
+  },
+  "payment_metrics_sha256_without_paths": "2609e329d0ff3016ee1f94d58c1fa4be1cd07b00dcb2d88af1642070378f280a"
+}

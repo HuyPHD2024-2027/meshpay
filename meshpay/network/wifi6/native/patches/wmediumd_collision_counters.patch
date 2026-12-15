@@ -1,0 +1,102 @@
+--- a/wmediumd/wmediumd.c
++++ b/wmediumd/wmediumd.c
+@@ -111,6 +111,10 @@
+ 		"\"frames_queued\":%llu,\"unicast_data_queued\":%llu,"
+ 		"\"unicast_data_acked\":%llu,\"unicast_data_dropped_noack\":%llu,"
+ 		"\"unicast_tx_retries_extra\":%llu,"
++		"\"unicast_frames_retried\":%llu,"
++		"\"hidden_collision_retry_attempts\":%llu,"
++		"\"hidden_collision_frame_drops\":%llu,"
++		"\"same_range_slot_collision_model\":false,"
+ 		"\"rx_dropped_interference\":%llu,\"rx_dropped_per\":%llu,"
+ 		"\"rx_dropped_cca\":%llu,"
+ 		"\"spatial_reuse\":%s,\"spatial_reuse_cca_dbm\":%d,"
+@@ -123,6 +127,9 @@
+ 		(unsigned long long)ctx->stat_unicast_data_acked,
+ 		(unsigned long long)ctx->stat_unicast_data_dropped_noack,
+ 		(unsigned long long)ctx->stat_unicast_tx_retries_extra,
++		(unsigned long long)ctx->stat_unicast_frames_retried,
++		(unsigned long long)ctx->stat_hidden_collision_retry_attempts,
++		(unsigned long long)ctx->stat_hidden_collision_frame_drops,
+ 		(unsigned long long)ctx->stat_rx_dropped_interference,
+ 		(unsigned long long)ctx->stat_rx_dropped_per,
+ 		(unsigned long long)ctx->stat_rx_dropped_cca,
+@@ -437,6 +444,7 @@
+ 	int difs = 2 * slot_time + sifs;
+ 
+ 	int retries = 0;
++	bool hidden_collision_caused_retry = false;
+ 
+ 	clock_gettime(CLOCK_MONOTONIC, &now);
+ 
+@@ -634,6 +642,9 @@
+ 							      frame->freq, frame->data_len,
+ 							      station, deststa)
+ 					: error_prob;
++				if (i == 0 && j == 0 && ht_penalty_db > 0 &&
++				    choice > error_prob && choice <= attempt_err)
++					hidden_collision_caused_retry = true;
+ 				if (choice > attempt_err) {
+ 					is_acked = true;
+ 					if (i == 0 && j == 0 && is_ampdu_cont)
+@@ -698,6 +709,9 @@
+ 							      frame->freq, frame->data_len,
+ 							      station, deststa)
+ 					: error_prob;
++				if (i == 0 && j == 0 && ht_penalty_db > 0 &&
++				    choice > error_prob && choice <= attempt_err)
++					hidden_collision_caused_retry = true;
+ 				if (choice > attempt_err) {
+ 					is_acked = true;
+ 					break;
+@@ -720,6 +734,12 @@
+ 		ctx->stat_unicast_data_queued++;
+ 		if (retries > 1)
+ 			ctx->stat_unicast_tx_retries_extra += (u64)(retries - 1);
++		if (retries > 1)
++			ctx->stat_unicast_frames_retried++;
++		if (hidden_collision_caused_retry && retries > 1)
++			ctx->stat_hidden_collision_retry_attempts++;
++		if (hidden_collision_caused_retry && !is_acked)
++			ctx->stat_hidden_collision_frame_drops++;
+ 		if (is_acked)
+ 			ctx->stat_unicast_data_acked++;
+ 		else
+@@ -1501,6 +1521,9 @@
+ 	ctx.stat_unicast_data_acked = 0;
+ 	ctx.stat_unicast_data_dropped_noack = 0;
+ 	ctx.stat_unicast_tx_retries_extra = 0;
++	ctx.stat_unicast_frames_retried = 0;
++	ctx.stat_hidden_collision_retry_attempts = 0;
++	ctx.stat_hidden_collision_frame_drops = 0;
+ 	ctx.stat_rx_dropped_interference = 0;
+ 	ctx.stat_rx_dropped_per = 0;
+ 	ctx.stat_rx_dropped_cca = 0;
+@@ -1517,7 +1540,7 @@
+ 			print_help(EXIT_SUCCESS);
+ 			break;
+ 		case 'V':
+-			printf("wmediumd v%s (+wifi6-ax5+trace) - a wireless medium simulator "
++			printf("wmediumd v%s (+wifi6-ax5+trace+collision-counters) - a wireless medium simulator "
+ 			       "for mac80211_hwsim\n", VERSION_STR);
+ 			exit(EXIT_SUCCESS);
+ 			break;
+@@ -1701,4 +1724,4 @@
+ 	free(ctx.per_matrix);
+ 
+ 	return EXIT_SUCCESS;
+-}
+\ No newline at end of file
++}
+--- a/wmediumd/wmediumd.h
++++ b/wmediumd/wmediumd.h
+@@ -215,6 +215,9 @@
+ 	u64 stat_unicast_data_acked;
+ 	u64 stat_unicast_data_dropped_noack;
+ 	u64 stat_unicast_tx_retries_extra;
++	u64 stat_unicast_frames_retried;
++	u64 stat_hidden_collision_retry_attempts;
++	u64 stat_hidden_collision_frame_drops;
+ 	u64 stat_rx_dropped_interference;
+ 	u64 stat_rx_dropped_per;
+ 	u64 stat_rx_dropped_cca;

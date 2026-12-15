@@ -1,0 +1,847 @@
+{
+  "byzantine_safety": {
+    "assumption_holds": true,
+    "byzantine_weight_units": 0,
+    "case_count": 4,
+    "cases": [
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "candidate_confirmations": [
+          "b7b7f45e-341e-4f9d-ab9f-5f35e5277e69"
+        ],
+        "conflicting_order_count": 1,
+        "epoch": 0,
+        "key": "sta1/u00008|1|0",
+        "orders": {
+          "b7b7f45e-341e-4f9d-ab9f-5f35e5277e69": {
+            "amount": 1,
+            "recipient": "sta2/u00014"
+          }
+        },
+        "payer": "sta1/u00008",
+        "safety_violation": false,
+        "sequence_number": 1,
+        "signed_weight_by_order": {
+          "b7b7f45e-341e-4f9d-ab9f-5f35e5277e69": {
+            "byzantine": 0,
+            "honest": 750000,
+            "total": 750000
+          }
+        },
+        "total_weight_units": 1000000,
+        "valid_confirmations": [
+          "b7b7f45e-341e-4f9d-ab9f-5f35e5277e69"
+        ]
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "candidate_confirmations": [
+          "053db338-5ed6-4745-8bfe-b8bb9ba9b9d5"
+        ],
+        "conflicting_order_count": 1,
+        "epoch": 0,
+        "key": "sta1/u00064|1|0",
+        "orders": {
+          "053db338-5ed6-4745-8bfe-b8bb9ba9b9d5": {
+            "amount": 1,
+            "recipient": "sta2/u00009"
+          }
+        },
+        "payer": "sta1/u00064",
+        "safety_violation": false,
+        "sequence_number": 1,
+        "signed_weight_by_order": {
+          "053db338-5ed6-4745-8bfe-b8bb9ba9b9d5": {
+            "byzantine": 0,
+            "honest": 750000,
+            "total": 750000
+          }
+        },
+        "total_weight_units": 1000000,
+        "valid_confirmations": [
+          "053db338-5ed6-4745-8bfe-b8bb9ba9b9d5"
+        ]
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "candidate_confirmations": [
+          "1f4bb54a-834d-4b41-bfcf-fa8a8882b221"
+        ],
+        "conflicting_order_count": 1,
+        "epoch": 0,
+        "key": "sta1/u00075|1|0",
+        "orders": {
+          "1f4bb54a-834d-4b41-bfcf-fa8a8882b221": {
+            "amount": 1,
+            "recipient": "sta1/u00069"
+          }
+        },
+        "payer": "sta1/u00075",
+        "safety_violation": false,
+        "sequence_number": 1,
+        "signed_weight_by_order": {
+          "1f4bb54a-834d-4b41-bfcf-fa8a8882b221": {
+            "byzantine": 0,
+            "honest": 1000000,
+            "total": 1000000
+          }
+        },
+        "total_weight_units": 1000000,
+        "valid_confirmations": [
+          "1f4bb54a-834d-4b41-bfcf-fa8a8882b221"
+        ]
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "candidate_confirmations": [
+          "3b51b031-979a-4059-8ed9-e86e37eb64e2"
+        ],
+        "conflicting_order_count": 1,
+        "epoch": 0,
+        "key": "sta2/u00050|1|0",
+        "orders": {
+          "3b51b031-979a-4059-8ed9-e86e37eb64e2": {
+            "amount": 1,
+            "recipient": "sta2/u00034"
+          }
+        },
+        "payer": "sta2/u00050",
+        "safety_violation": false,
+        "sequence_number": 1,
+        "signed_weight_by_order": {
+          "3b51b031-979a-4059-8ed9-e86e37eb64e2": {
+            "byzantine": 0,
+            "honest": 1000000,
+            "total": 1000000
+          }
+        },
+        "total_weight_units": 1000000,
+        "valid_confirmations": [
+          "3b51b031-979a-4059-8ed9-e86e37eb64e2"
+        ]
+      }
+    ],
+    "note": "assumption_holds reports F_e < W_e/3. A false value is loss of the proof assumption, not itself an observed safety violation. Reachable weights remain null unless measured reachability is supplied.",
+    "safety_violation_observed": false,
+    "total_weight_units": 1000000,
+    "violating_keys": [],
+    "weight_timeline": [
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 250000,
+        "signed_weight_units": 250000,
+        "time": 1793233237.1851673,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 500000,
+        "signed_weight_units": 500000,
+        "time": 1793233237.5166893,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233237.517231,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 1000000,
+        "signed_weight_units": 1000000,
+        "time": 1793233237.518635,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233237.565275,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233237.5817466,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233237.5928771,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233237.6052258,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 250000,
+        "signed_weight_units": 250000,
+        "time": 1793233242.2775009,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 500000,
+        "signed_weight_units": 500000,
+        "time": 1793233242.5111094,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233242.5119808,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 1000000,
+        "signed_weight_units": 1000000,
+        "time": 1793233242.514785,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233242.6163094,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233242.6616313,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233242.6753216,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233242.7156441,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 250000,
+        "signed_weight_units": 250000,
+        "time": 1793233247.115269,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 500000,
+        "signed_weight_units": 500000,
+        "time": 1793233247.1159537,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233247.284951,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233247.3685648,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233247.4090867,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233247.4610584,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233247.514445,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233247.5621748,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 250000,
+        "signed_weight_units": 250000,
+        "time": 1793233252.2305083,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 500000,
+        "signed_weight_units": 500000,
+        "time": 1793233252.2321897,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233252.2329469,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233252.4011216,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233252.4271529,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233252.4289834,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233252.4373698,
+        "total_weight_units": 1000000
+      },
+      {
+        "assumption_holds": true,
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "epoch": 0,
+        "honest_weight_units": 1000000,
+        "phase": "always",
+        "reachable_byzantine_weight_units": null,
+        "reachable_honest_weight_units": null,
+        "reachable_weight_units": null,
+        "signed_byzantine_weight_units": 0,
+        "signed_honest_weight_units": 750000,
+        "signed_weight_units": 750000,
+        "time": 1793233252.4610724,
+        "total_weight_units": 1000000
+      }
+    ]
+  },
+  "config": {
+    "accounts_per_station": 100,
+    "amount": 1,
+    "area_height": 200.0,
+    "area_width": 200.0,
+    "attack": "none",
+    "attack_load_rate": 0.0,
+    "attack_loss_probability": 0.1,
+    "attack_target_count": "auto",
+    "attack_target_plan": {
+      "attack": "none",
+      "catalog": [
+        {
+          "actor_class": "honest",
+          "name": "sta1",
+          "role": "user"
+        },
+        {
+          "actor_class": "honest",
+          "name": "sta2",
+          "role": "user"
+        },
+        {
+          "actor_class": "honest",
+          "name": "auth1",
+          "role": "authority"
+        },
+        {
+          "actor_class": "honest",
+          "name": "auth2",
+          "role": "authority"
+        },
+        {
+          "actor_class": "honest",
+          "name": "auth3",
+          "role": "authority"
+        },
+        {
+          "actor_class": "honest",
+          "name": "auth4",
+          "role": "authority"
+        }
+      ],
+      "load_destination_authorities": null,
+      "load_sources": null,
+      "primary": null,
+      "schema_version": 1
+    },
+    "attack_tatk": 180.0,
+    "attack_tpost": 60.0,
+    "attack_tpre": 60.0,
+    "authorities": 4,
+    "byzantine": {
+      "authorities": {
+        "actors": {},
+        "byzantine": [],
+        "byzantine_weight_fraction": 0.0,
+        "byzantine_weight_units": 0,
+        "committee_digest": "4d7d1c8c299b40111940684de11fe6d9ed90622610b2db3d1e42f60a2b5d9b62",
+        "count": 0,
+        "epoch": 0,
+        "fraction": 0.0,
+        "honest": [
+          "auth1",
+          "auth2",
+          "auth3",
+          "auth4"
+        ],
+        "population": 4,
+        "profile": {
+          "activation": "always",
+          "behavior": "honest",
+          "delay_seconds": 0.0,
+          "parameters": {},
+          "probability": 1.0,
+          "rate_per_second": 0.0,
+          "role": "authority"
+        },
+        "requested": {
+          "mode": "fraction",
+          "value": 0.0
+        },
+        "total_weight_units": 1000000,
+        "weights": {
+          "auth1": 250000,
+          "auth2": 250000,
+          "auth3": 250000,
+          "auth4": 250000
+        }
+      },
+      "behavior_implementation": {
+        "authorities": "implemented",
+        "users": "implemented"
+      },
+      "schema_version": 1,
+      "seed": 20,
+      "source_config": null,
+      "users": {
+        "actors": {},
+        "byzantine": [],
+        "count": 0,
+        "fraction": 0.0,
+        "honest": [
+          "sta1",
+          "sta2"
+        ],
+        "population": 2,
+        "profile": {
+          "activation": "always",
+          "behavior": "honest",
+          "delay_seconds": 0.0,
+          "parameters": {},
+          "probability": 1.0,
+          "rate_per_second": 0.0,
+          "role": "user"
+        },
+        "requested": {
+          "mode": "fraction",
+          "value": 0.0
+        }
+      }
+    },
+    "byzantine_config": null,
+    "clean": true,
+    "clients": 2,
+    "duration": 20.0,
+    "initial_balance": 10000,
+    "isolation_loss_probability": 0.75,
+    "isolation_mode": "cut",
+    "isolation_reachable_power": 1.0,
+    "isolation_targets": null,
+    "keep_debug_logs": true,
+    "load_destination_composition": "honest",
+    "load_destination_count": "all",
+    "load_destination_targets": null,
+    "load_source_composition": "honest",
+    "log_dir": "results/conditional_liveness/benign_smoke_attempt02",
+    "max_submit_workers": 2,
+    "max_velocity": 2.0,
+    "max_voting_power_share": 0.3,
+    "medium": "mesh",
+    "min_velocity": 0.5,
+    "mobility_start": 1.0,
+    "network_sample_interval": 1.0,
+    "no_mobility": true,
+    "node_range": 300.0,
+    "payment_rate": 0.2,
+    "plot": false,
+    "routing": "spray-and-wait",
+    "run_fingerprint": null,
+    "seed": 20,
+    "settle_time": 120.0,
+    "target_composition": "honest",
+    "target_role": "both",
+    "warmup": 10.0,
+    "weight_epoch_size": 100
+  },
+  "network_metrics": {
+    "summary": {
+      "rx_bytes": 1919860,
+      "tx_bytes": 2643268,
+      "rx_packets": 10808,
+      "tx_packets": 12537
+    }
+  },
+  "payment_metrics": {
+    "summary": {
+      "payments_created": 4,
+      "payments_confirmed": 4,
+      "payments_accepted": 2
+    }
+  },
+  "timing": {
+    "ended_at": 1793233371.6044612,
+    "network_raw_covers_settle": true,
+    "settle_ended_at": 1793233371.6044612,
+    "settle_started_at": 1793233251.6042202,
+    "settle_time_s": 120.0,
+    "started_at": 1793233236.6026723,
+    "traffic_duration_s": 15.001521825790405,
+    "traffic_ended_at": 1793233251.6041942,
+    "traffic_started_at": 1793233236.6026723
+  },
+  "weighted_quorum": {
+    "committee_digest": "4d7d1c8c299b40111940684de11fe6d9ed90622610b2db3d1e42f60a2b5d9b62",
+    "epoch": 0,
+    "epoch_size": 100,
+    "max_voting_power_share": 0.3,
+    "total_weight_units": 1000000,
+    "weights": {
+      "auth1": 250000,
+      "auth2": 250000,
+      "auth3": 250000,
+      "auth4": 250000
+    }
+  }
+}

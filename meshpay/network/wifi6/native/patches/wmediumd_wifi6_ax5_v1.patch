@@ -1,0 +1,372 @@
+diff -ruN wmediumd_orig/wmediumd/per.c wmediumd_verify/wmediumd/per.c
+--- a/wmediumd/per.c	2026-02-03 00:02:01.378540815 +0100
++++ b/wmediumd/per.c	2026-11-24 14:57:07.582883952 +0100
+@@ -306,8 +306,12 @@
+ 	if (freq > 5000)
+ 		    rate_idx += 4;
+ 
+-	if (rate_idx >= rate_len)
+-		return 1.0;
++	if (rate_idx >= rate_len) {
++		if (ctx->wifi6_ax5)
++			rate_idx = rate_len - 1;
++		else
++			return 1.0;
++	}
+ 
+ 	return ctx->per_matrix[signal_idx * rate_len + rate_idx];
+ }
+diff -ruN wmediumd_orig/wmediumd/wmediumd.c wmediumd_verify/wmediumd/wmediumd.c
+--- a/wmediumd/wmediumd.c	2026-02-03 00:02:01.379242458 +0100
++++ b/wmediumd/wmediumd.c	2026-11-24 14:57:54.028733378 +0100
+@@ -26,6 +26,7 @@
+ #include <netlink/genl/ctrl.h>
+ #include <netlink/genl/family.h>
+ #include <stdint.h>
++#include <stdlib.h>
+ #include <getopt.h>
+ #include <signal.h>
+ #include <event.h>
+@@ -61,6 +62,33 @@
+ 	return 16 + 4 + 4 * div_round((16 + 8 * len + 6) * 10, 4 * rate);
+ }
+ 
++static inline int wifi6_he_su_ndbps(int bw_mhz, int mcs)
++{
++	static const int nbpscs_tbl[12] = {1, 2, 2, 4, 4, 6, 6, 6, 8, 8, 10, 10};
++	static const int r_num_tbl[12] = {1, 1, 3, 1, 3, 2, 3, 5, 3, 5, 3, 5};
++	static const int r_den_tbl[12] = {2, 2, 4, 2, 4, 3, 4, 6, 4, 6, 4, 6};
++	int nsd;
++
++	if (mcs < 0)
++		mcs = 0;
++	else if (mcs > 11)
++		mcs = 11;
++
++	switch (bw_mhz) {
++	case 40:
++		nsd = 468;
++		break;
++	case 80:
++		nsd = 980;
++		break;
++	default:
++		nsd = 234;
++		break;
++	}
++
++	return (nsd * nbpscs_tbl[mcs] * r_num_tbl[mcs]) / r_den_tbl[mcs];
++}
++
+ int w_logf(struct wmediumd *ctx, u8 level, const char *format, ...)
+ {
+ 	va_list(args);
+@@ -375,6 +403,10 @@
+ 	ac = frame_select_queue_80211(frame);
+ 	queue = &station->queues[ac];
+ 
++	frame->txop_data_bytes = 0;
++	frame->txop_syms = 0;
++	frame->txop_total_us = 0;
++
+ 	/* try to "send" this frame at each of the rates in the rateset */
+ 	send_time = 0;
+ 	cw = queue->cw_min;
+@@ -399,50 +431,158 @@
+ 	frame->signal = snr + NOISE_LEVEL;
+ 
+ 	noack = frame_is_mgmt(frame) || is_multicast_ether_addr(dest);
++
++	/*
++	 * Delivery time starts after any equal or higher prio frame
++	 * (or now, if none). Computed before airtime accounting so 11ax
++	 * A-MPDU continuation can verify uninterrupted channel ownership.
++	 */
++	target = now;
++    w_logf(ctx, LOG_DEBUG, "Sta " MAC_FMT " medium is #%d\n", MAC_ARGS(station->addr), station->medium_id);
++    list_for_each_entry(tmpsta, &ctx->stations, list) {
++        if (station->medium_id == tmpsta->medium_id) {
++            w_logf(ctx, LOG_DEBUG, "Sta " MAC_FMT " medium is also #%d\n", MAC_ARGS(tmpsta->addr),
++                   tmpsta->medium_id);
++            for (i = 0; i <= ac; i++) {
++                tail = list_last_entry_or_null(&tmpsta->queues[i].frames,
++                                               struct frame, list);
++                if (tail && timespec_before(&target, &tail->expires))
++                    target = tail->expires;
++            }
++        } else {
++            w_logf(ctx, LOG_DEBUG, "Sta " MAC_FMT " medium is not #%d, it is #%d\n", MAC_ARGS(tmpsta->addr),
++                   station->medium_id, tmpsta->medium_id);
++        }
++    }
++
+ 	double choice = -3.14;
+ 
+ 	if (use_fixed_random_value(ctx))
+ 		choice = drand48();
+ 
+-	for (i = 0; i < frame->tx_rates_count && !is_acked; i++) {
++	const bool use_wifi6_he = ctx->wifi6_ax5 && frame->freq >= 5000 &&
++				  !noack && frame_is_data(frame);
+ 
+-		rate_idx = frame->tx_rates[i].idx;
++	if (use_wifi6_he) {
++		struct frame *my_tail = list_last_entry_or_null(&queue->frames,
++								struct frame, list);
++		bool is_ampdu_cont = false;
++		bool used_ampdu_cont = false;
++		int ndbps = wifi6_he_su_ndbps(ctx->wifi6_bw_mhz, ctx->wifi6_mcs);
++		int psdu_bytes = (int)frame->data_len + 8; /* +4B FCS + 4B A-MPDU delim */
++		double send_time_us = 0.0;
++		const double slot_us = 9.0;
++		const double sifs_us = 16.0;
++		const double difs_us = 34.0;
++		const double t_phy_us = 52.0;
++		const double t_sym_us = 13.6;
++		const double t_ba_us = 32.0;
++
++		if (my_tail != NULL && frame_is_data(my_tail) &&
++		    my_tail->freq == frame->freq &&
++		    timespec_before(&now, &my_tail->expires) &&
++		    !timespec_before(&my_tail->expires, &target) &&
++		    my_tail->txop_total_us > 0 &&
++		    my_tail->txop_total_us < 2528 &&
++		    memcmp(((struct ieee80211_hdr *)my_tail->data)->addr1,
++			   dest, ETH_ALEN) == 0) {
++			is_ampdu_cont = true;
++		}
+ 
+-		/* no more rates in MRR */
+-		if (rate_idx < 0)
+-			break;
++		for (i = 0; i < frame->tx_rates_count && !is_acked; i++) {
++			rate_idx = frame->tx_rates[i].idx;
+ 
+-		error_prob = ctx->get_error_prob(ctx, snr, rate_idx,
+-						 frame->freq, frame->data_len,
+-						 station, deststa);
+-		for (j = 0; j < frame->tx_rates[i].count; j++) {
+-			send_time += difs + pkt_duration(ctx, frame->data_len,
+-				index_to_rate(rate_idx, frame->freq));
+-
+-			retries++;
+-
+-			/* skip ack/backoff/retries for noack frames */
+-			if (noack) {
+-				is_acked = true;
++			/* no more rates in MRR */
++			if (rate_idx < 0)
+ 				break;
+-			}
+ 
+-			/* TODO TXOPs */
++			error_prob = ctx->get_error_prob(ctx, snr, rate_idx,
++							 frame->freq,
++							 frame->data_len,
++							 station, deststa);
++			for (j = 0; j < frame->tx_rates[i].count; j++) {
++				retries++;
++
++				if (i == 0 && j == 0 && is_ampdu_cont) {
++					int new_total_bytes = my_tail->txop_data_bytes + psdu_bytes;
++					int new_total_syms = div_round(22 + 8 * new_total_bytes, ndbps);
++					int delta_syms = new_total_syms - my_tail->txop_syms;
++					if (delta_syms < 0)
++						delta_syms = 0;
++					send_time_us += delta_syms * t_sym_us;
++				} else {
++					int n_syms = div_round(22 + 8 * psdu_bytes, ndbps);
++					send_time_us += difs_us + (0.5 * cw * slot_us) +
++							t_phy_us + (n_syms * t_sym_us) +
++							sifs_us + t_ba_us;
++				}
++
++				if (!use_fixed_random_value(ctx))
++					choice = drand48();
++				if (choice > error_prob) {
++					is_acked = true;
++					if (i == 0 && j == 0 && is_ampdu_cont)
++						used_ampdu_cont = true;
++					break;
++				}
+ 
+-			/* backoff */
+-			if (j > 0) {
+-				send_time += (cw * slot_time) / 2;
+ 				cw = (cw << 1) + 1;
+ 				if (cw > queue->cw_max)
+ 					cw = queue->cw_max;
+ 			}
+-			if (!use_fixed_random_value(ctx))
+-				choice = drand48();
+-			if (choice > error_prob) {
+-				is_acked = true;
++		}
++
++		send_time = (int)llround(send_time_us);
++		if (used_ampdu_cont) {
++			frame->txop_data_bytes = my_tail->txop_data_bytes + psdu_bytes;
++			frame->txop_syms = div_round(22 + 8 * frame->txop_data_bytes, ndbps);
++			frame->txop_total_us = my_tail->txop_total_us + send_time;
++		} else if (is_acked) {
++			frame->txop_data_bytes = psdu_bytes;
++			frame->txop_syms = div_round(22 + 8 * psdu_bytes, ndbps);
++			frame->txop_total_us = send_time;
++		}
++	} else {
++		for (i = 0; i < frame->tx_rates_count && !is_acked; i++) {
++
++			rate_idx = frame->tx_rates[i].idx;
++
++			/* no more rates in MRR */
++			if (rate_idx < 0)
+ 				break;
++
++			error_prob = ctx->get_error_prob(ctx, snr, rate_idx,
++							 frame->freq, frame->data_len,
++							 station, deststa);
++			for (j = 0; j < frame->tx_rates[i].count; j++) {
++				send_time += difs + pkt_duration(ctx, frame->data_len,
++					index_to_rate(rate_idx, frame->freq));
++
++				retries++;
++
++				/* skip ack/backoff/retries for noack frames */
++				if (noack) {
++					is_acked = true;
++					break;
++				}
++
++				/* TODO TXOPs */
++
++				/* backoff */
++				if (j > 0) {
++					send_time += (cw * slot_time) / 2;
++					cw = (cw << 1) + 1;
++					if (cw > queue->cw_max)
++						cw = queue->cw_max;
++				}
++				if (!use_fixed_random_value(ctx))
++					choice = drand48();
++				if (choice > error_prob) {
++					is_acked = true;
++					break;
++				}
++				send_time += ack_time_usec;
+ 			}
+-			send_time += ack_time_usec;
+ 		}
+ 	}
+ 	if (is_acked) {
+@@ -454,28 +594,6 @@
+ 		frame->flags |= HWSIM_TX_STAT_ACK;
+ 	}
+ 
+-	/*
+-	 * delivery time starts after any equal or higher prio frame
+-	 * (or now, if none).
+-	 */
+-	target = now;
+-    w_logf(ctx, LOG_DEBUG, "Sta " MAC_FMT " medium is #%d\n", MAC_ARGS(station->addr), station->medium_id);
+-    list_for_each_entry(tmpsta, &ctx->stations, list) {
+-        if (station->medium_id == tmpsta->medium_id) {
+-            w_logf(ctx, LOG_DEBUG, "Sta " MAC_FMT " medium is also #%d\n", MAC_ARGS(tmpsta->addr),
+-                   tmpsta->medium_id);
+-            for (i = 0; i <= ac; i++) {
+-                tail = list_last_entry_or_null(&tmpsta->queues[i].frames,
+-                                               struct frame, list);
+-                if (tail && timespec_before(&target, &tail->expires))
+-                    target = tail->expires;
+-            }
+-        } else {
+-            w_logf(ctx, LOG_DEBUG, "Sta " MAC_FMT " medium is not #%d, it is #%d\n", MAC_ARGS(tmpsta->addr),
+-                   station->medium_id, tmpsta->medium_id);
+-        }
+-    }
+-
+ 	timespec_add_usec(&target, send_time);
+ 
+ 	frame->duration = send_time;
+@@ -677,6 +795,12 @@
+ 					frame->signal))
+ 					continue;
+ 				rate_idx = frame->tx_rates[0].idx;
++				if (ctx->wifi6_ax5 && frame->freq >= 5000) {
++					if (rate_idx < 0)
++						rate_idx = 0;
++					else if (rate_idx > 7)
++						rate_idx = 7;
++				}
+ 				send_cloned_frame_msg(ctx, station,
+ 						      frame->data,
+ 						      frame->data_len,
+@@ -1190,6 +1314,9 @@
+ 	}
+ 
+ 	ctx.log_lvl = 6;
++	ctx.wifi6_ax5 = false;
++	ctx.wifi6_bw_mhz = 20;
++	ctx.wifi6_mcs = 7;
+ 	unsigned long int parse_log_lvl;
+ 	char* parse_end_token;
+ 	bool start_server = false;
+@@ -1201,7 +1328,7 @@
+ 			print_help(EXIT_SUCCESS);
+ 			break;
+ 		case 'V':
+-			printf("wmediumd v%s - a wireless medium simulator "
++			printf("wmediumd v%s (+wifi6-ax5) - a wireless medium simulator "
+ 			       "for mac80211_hwsim\n", VERSION_STR);
+ 			exit(EXIT_SUCCESS);
+ 			break;
+@@ -1250,6 +1377,27 @@
+ 	if (optind < argc)
+ 		print_help(EXIT_FAILURE);
+ 
++	const char *env_ax5 = getenv("WMEDIUMD_WIFI6_AX5");
++	if (env_ax5 && strcmp(env_ax5, "1") == 0) {
++		ctx.wifi6_ax5 = true;
++		const char *env_bw = getenv("WMEDIUMD_WIFI6_BW_MHZ");
++		if (env_bw) {
++			long bw = strtol(env_bw, NULL, 10);
++			if (bw == 20 || bw == 40 || bw == 80)
++				ctx.wifi6_bw_mhz = (int)bw;
++		}
++		const char *env_mcs = getenv("WMEDIUMD_WIFI6_MCS");
++		if (env_mcs) {
++			long mcs = strtol(env_mcs, NULL, 10);
++			if (mcs >= 0 && mcs <= 11)
++				ctx.wifi6_mcs = (int)mcs;
++		}
++		w_logf(&ctx, LOG_NOTICE,
++		       "Wi-Fi 6 ax5 HE-SU timing enabled (bw=%dMHz, mcs=%d, Ndbps=%d)\n",
++		       ctx.wifi6_bw_mhz, ctx.wifi6_mcs,
++		       wifi6_he_su_ndbps(ctx.wifi6_bw_mhz, ctx.wifi6_mcs));
++	}
++
+ 	if (ap_ip == NULL)
+ 		ctx.op_mode = LOCAL;
+ 
+diff -ruN wmediumd_orig/wmediumd/wmediumd.h wmediumd_verify/wmediumd/wmediumd.h
+--- a/wmediumd/wmediumd.h	2026-02-03 00:02:01.379242458 +0100
++++ b/wmediumd/wmediumd.h	2026-11-24 14:56:57.670917450 +0100
+@@ -201,6 +201,9 @@
+ 	int (*get_fading_signal)(struct wmediumd *);
+ 
+ 	u8 log_lvl;
++	bool wifi6_ax5;
++	int wifi6_bw_mhz;
++	int wifi6_mcs;
+ };
+ 
+ struct hwsim_tx_rate {
+@@ -217,6 +220,9 @@
+ 	int flags;
+ 	int signal;
+ 	int duration;
++	int txop_data_bytes;
++	int txop_syms;
++	int txop_total_us;
+ 	int tx_rates_count;
+ 	struct station *sender;
+ 	struct hwsim_tx_rate tx_rates[IEEE80211_TX_MAX_RATES];
