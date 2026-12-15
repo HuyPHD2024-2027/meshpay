@@ -1,4 +1,4 @@
-"""Resumable ICDCS Track 1 Epidemic-only emulation campaign (Sweeps S1-S4).
+"""Resumable ICDCS Track 1 Epidemic-only large-scale emulation campaign (Sweeps S1-S5).
 
 Run from repository root:
     python3 -m meshpay.experiments.mobility.icdcs_campaign --sweep all --dry-run
@@ -19,11 +19,15 @@ from .forecast import SEEDS, run
 from .meshpay_replication import build_command
 
 SWEEP_DIRS = {
-    "s1": "icdcs_s1_client_density",
-    "s2": "icdcs_s2_committee_size",
-    "s3": "icdcs_s3_joint_byzantine",
-    "s4": "icdcs_s4_equivocation",
+    "s1": "icdcs_s1_const_density_scale",
+    "s2": "icdcs_s2_density_n48",
+    "s3": "icdcs_s3_committee_n48",
+    "s4": "icdcs_s4_joint_byzantine_n48",
+    "s5": "icdcs_s5_equivocation_n48",
 }
+
+PAYMENT_RATE = 1.0
+EXPECTED_CREATED = 120
 
 
 def nested_targets(seed: int, clients: int, k: int) -> list[str]:
@@ -60,41 +64,61 @@ def byzantine_payload(fa: int, auth_behavior: str, double_spend: bool) -> dict |
 def build_specs(sweep: str) -> list[dict]:
     specs: list[dict] = []
     if sweep == "s1":
-        for clients in (8, 24):
+        # Constant density rho = 7.5 nodes/ha, |A_e| = 8
+        for clients, w, h in ((16, 200, 160), (40, 283, 226), (56, 327, 261)):
             for pct in (0, 12.5, 25, 50):
                 k = round(clients * pct / 100)
                 for seed in SEEDS:
                     specs.append(dict(
-                        sweep="s1", label=f"u{clients}_k{k}_seed{seed}",
+                        sweep="s1", label=f"n{clients + 8}_k{k}_seed{seed}",
                         seed=seed, clients=clients, authorities=8,
+                        area_width=w, area_height=h,
                         k=k, pct=pct, fa=0, auth_behavior="honest", double_spend=False,
                     ))
     elif sweep == "s2":
-        for authorities in (4, 12):
+        # Fixed N = 48 (40 clients, 8 authorities), varying arena size (reuses 283x226 from S1)
+        for tag, w, h in (("sparse", 400, 320), ("dense", 200, 160)):
             for pct in (0, 12.5, 25, 50):
-                k = round(16 * pct / 100)
+                k = round(40 * pct / 100)
                 for seed in SEEDS:
                     specs.append(dict(
-                        sweep="s2", label=f"a{authorities}_k{k}_seed{seed}",
-                        seed=seed, clients=16, authorities=authorities,
+                        sweep="s2", label=f"{tag}_k{k}_seed{seed}",
+                        seed=seed, clients=40, authorities=8,
+                        area_width=w, area_height=h,
                         k=k, pct=pct, fa=0, auth_behavior="honest", double_spend=False,
                     ))
     elif sweep == "s3":
-        for fa in (1, 2, 3):
-            for pct in (0, 12.5, 25):
-                k = round(16 * pct / 100)
+        # Fixed N = 48, 283x226 m (rho = 7.5 nodes/ha), varying authority share (reuses |A_e|=8 from S1)
+        for authorities, clients in ((4, 44), (12, 36), (16, 32)):
+            for pct in (0, 25, 50):
+                k = round(clients * pct / 100)
                 for seed in SEEDS:
                     specs.append(dict(
-                        sweep="s3", label=f"fa{fa}_k{k}_seed{seed}",
-                        seed=seed, clients=16, authorities=8,
-                        k=k, pct=pct, fa=fa, auth_behavior="silent", double_spend=False,
+                        sweep="s3", label=f"a{authorities}_k{k}_seed{seed}",
+                        seed=seed, clients=clients, authorities=authorities,
+                        area_width=283, area_height=226,
+                        k=k, pct=pct, fa=0, auth_behavior="honest", double_spend=False,
                     ))
     elif sweep == "s4":
+        # Anchor N = 48 (40 clients, 8 authorities, 283x226 m), 2D (f_a, f_B) grid (reuses f_a=0 from S1)
+        for fa in (1, 2, 3):
+            for pct in (0, 12.5, 25):
+                k = round(40 * pct / 100)
+                for seed in SEEDS:
+                    specs.append(dict(
+                        sweep="s4", label=f"fa{fa}_k{k}_seed{seed}",
+                        seed=seed, clients=40, authorities=8,
+                        area_width=283, area_height=226,
+                        k=k, pct=pct, fa=fa, auth_behavior="silent", double_spend=False,
+                    ))
+    elif sweep == "s5":
+        # Anchor N = 48 (40 clients, 8 authorities, 283x226 m), safety verification under equivocation
         for fa in (1, 2):
             for seed in SEEDS:
                 specs.append(dict(
-                    sweep="s4", label=f"eq_fa{fa}_seed{seed}",
-                    seed=seed, clients=16, authorities=8,
+                    sweep="s5", label=f"eq_fa{fa}_seed{seed}",
+                    seed=seed, clients=40, authorities=8,
+                    area_width=283, area_height=226,
                     k=0, pct=0, fa=fa, auth_behavior="equivocate", double_spend=True,
                 ))
     else:
@@ -109,6 +133,9 @@ def plan_run(sweep_root: Path, spec: dict, source: dict) -> dict:
     cmd[1] = str(Path("examples/meshpay_benchmark.py").resolve())
     _set_flag(cmd, "--clients", str(spec["clients"]))
     _set_flag(cmd, "--authorities", str(spec["authorities"]))
+    _set_flag(cmd, "--area-width", str(spec["area_width"]))
+    _set_flag(cmd, "--area-height", str(spec["area_height"]))
+    _set_flag(cmd, "--payment-rate", str(PAYMENT_RATE))
 
     names = nested_targets(spec["seed"], spec["clients"], spec["k"])
     if names:
@@ -172,8 +199,8 @@ def validate_run(folder: Path, spec: dict, names: list[str]) -> dict:
             if e["event"] == "confirmation_created" and e["time"] <= t0 + 180:
                 confirmed.setdefault(e["order_id"], e["time"] - t0)
 
-    if len(created) != 240 or max(created.values()) > 120 or not set(names) <= sources:
-        raise ValueError(f"{folder.name}: incomplete workload or missing target submissions")
+    if len(created) != EXPECTED_CREATED or max(created.values()) > 120 or not set(names) <= sources:
+        raise ValueError(f"{folder.name}: incomplete workload ({len(created)}/{EXPECTED_CREATED}) or missing target submissions")
 
     suppressed = {}
     for node in names:
@@ -191,10 +218,10 @@ def validate_run(folder: Path, spec: dict, names: list[str]) -> dict:
     delays = [v - created[i] for i, v in confirmed.items()]
     return dict(
         label=spec["label"], seed=spec["seed"], clients=spec["clients"],
-        authorities=spec["authorities"], k=spec["k"], pct=spec["pct"],
-        fa=spec["fa"], auth_behavior=spec["auth_behavior"],
+        authorities=spec["authorities"], area_width=spec["area_width"], area_height=spec["area_height"],
+        k=spec["k"], pct=spec["pct"], fa=spec["fa"], auth_behavior=spec["auth_behavior"],
         completed=len(delays), early=sum(d <= 60 for d in delays),
-        tps=len(delays) / 180.0, timely_frac=sum(d <= 60 for d in delays) / 240.0,
+        tps=len(delays) / 180.0, timely_frac=sum(d <= 60 for d in delays) / float(EXPECTED_CREATED),
         median=(median(delays) if delays else None),
         conflicting_certificates=conflicting, suppressed=suppressed,
     )
@@ -202,14 +229,14 @@ def validate_run(folder: Path, spec: dict, names: list[str]) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sweep", choices=["s1", "s2", "s3", "s4", "all"], required=True)
+    parser.add_argument("--sweep", choices=["s1", "s2", "s3", "s4", "s5", "all"], required=True)
     parser.add_argument("--root", type=Path, default=Path("results"))
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
     source = json.loads((run(20) / "manifest.json").read_text())
-    sweeps = ["s1", "s2", "s3", "s4"] if args.sweep == "all" else [args.sweep]
+    sweeps = ["s1", "s2", "s3", "s4", "s5"] if args.sweep == "all" else [args.sweep]
     total_runs = 0
 
     for sw in sweeps:
