@@ -145,6 +145,8 @@ class BenchmarkAttack(AttackLifecycle):
             self._relay_active = True
         for node in self.targets:
             self.runtime.set_relay_policy(node.name, config, active)
+            self.runtime.record_event({"event": "relay_policy_applied", "node": node.name,
+                                       "active": active, "policy": config["policy"]})
         self._relay_active = active
 
     def metadata(self) -> dict:

@@ -217,14 +217,10 @@ class MeshPayRuntime:
         schedule = self._byzantine_phase_schedule
         if schedule is None:
             return str(fallback)
-        if schedule["attack"] == "none":
-            return "always"
-        elapsed = max(0.0, time.time() - float(schedule["started_at"]))
-        if elapsed < float(schedule["tpre"]):
-            return "pre_attack"
-        if elapsed < float(schedule["tpre"]) + float(schedule["tatk"]):
-            return "during_attack"
-        return "post_attack"
+        from meshpay.experiments.benchmark.actor_clock import phase_at
+
+        return phase_at(schedule["attack"], max(0.0, time.time() - float(schedule["started_at"])),
+                        float(schedule["tpre"]), float(schedule["tatk"]))
 
     def stop(self) -> None:
         self.flush_payload_batches()

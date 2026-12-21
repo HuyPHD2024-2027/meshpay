@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict
 
+from meshpay.experiments.benchmark.actor_clock import actor_clock, phase_at
 from meshpay.paths import ROOT as ROOT_DIR
 
 if str(ROOT_DIR) in sys.path:
@@ -761,13 +762,16 @@ def run_payment_traffic(
     info(f"*** Payment rate:            {config.payment_rate} tx/s\n")
     info(f"*** Traffic duration:        {traffic_duration:.2f}s\n")
 
+    profile = load_byzantine_plan(config.byzantine_config).authority_profile
+    clock = actor_clock(config.attack, profile.activation.value, config.attack_tpre,
+                        config.attack_tatk, traffic_duration)
     if config.relay_through_settle:
         attack_controller.begin_persistent_relay()
     started_at = time.time()
     traffic_deadline = started_at + traffic_duration
     runtime.configure_byzantine_phase_schedule(
         started_at=started_at,
-        attack=config.attack,
+        attack=clock,
         tpre=config.attack_tpre,
         tatk=config.attack_tatk,
     )
@@ -800,14 +804,8 @@ def run_payment_traffic(
         submit_interval = 1.0 / config.payment_rate
 
         def byzantine_phase(now: float) -> str:
-            if config.attack == "none":
-                return "always"
-            elapsed = max(0.0, now - started_at)
-            if elapsed < config.attack_tpre:
-                return "pre_attack"
-            if elapsed < config.attack_tpre + config.attack_tatk:
-                return "during_attack"
-            return "post_attack"
+            return phase_at(clock, max(0.0, now - started_at),
+                            config.attack_tpre, config.attack_tatk)
 
         def worker_task(sender, recipient):
             nonlocal submitted_success, submitted_total

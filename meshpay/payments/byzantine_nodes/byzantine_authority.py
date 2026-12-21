@@ -54,7 +54,10 @@ class ByzantineAuthority(Authority):
         self._byzantine_event_sink = sink
 
     def set_byzantine_phase(self, phase: str) -> None:
+        previous = self._byzantine_phase
         self._byzantine_phase = str(phase)
+        if previous != self._byzantine_phase:
+            self._record_node_event("authority_phase_observed", previous_phase=previous)
 
     def action_for_order(self, order_id: str) -> dict[str, Any] | None:
         action = self._action_by_order.get(str(order_id))
