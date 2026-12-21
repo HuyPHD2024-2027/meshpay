@@ -1,0 +1,22 @@
+name: ICDCS reading pack
+on:
+  push:
+    branches: [icdcs]
+    paths: ['.github/workflows/icdcs14.yml', '.github/reading.py']
+permissions:
+  contents: read
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: which pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+      - run: python3 .github/reading.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ICDCS-reading
+          path: reading/
+          retention-days: 30
