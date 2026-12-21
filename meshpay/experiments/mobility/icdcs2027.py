@@ -17,7 +17,7 @@ BASE = """python3 examples/meshpay_benchmark.py --routing epidemic --medium adho
 --bw-mhz 20 --radio-aggregate-limit 16 --node-range 30 --propagation-exp 3.2
 --area-width 200 --area-height 160 --settle-time 60 --warmup 5
 --weight-epoch-size 10000 --max-voting-power-share 0.3 --max-bytes-per-exchange 262144
---max-store-bytes 0 --no-legacy-vaccine-pruning --trace --keep-debug-logs""".split()
+--max-store-bytes 0 --no-legacy-vaccine-pruning --trace --keep-debug-logs --no-clean""".split()
 
 
 def case(seed, rate, *, speed="low", exchange=64, store=0, a=0, k=0,

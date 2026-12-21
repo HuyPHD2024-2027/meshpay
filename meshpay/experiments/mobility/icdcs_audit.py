@@ -140,7 +140,8 @@ def audit(folder, spec):
                                             shortfall=max(0, 6 - sum(x <= d for x in replies.values())))
         rows.append(row)
     eligible = (not issues and not transitions and not observed and signed > 0
-                and bool(certified) and safety.get("conflicting_certificates") == 0)
+                and bool(certified) and safety.get("safety_violation_observed") is False
+                and safety.get("total_weight_units") == sum(weights.values()))
     return dict(issues=sorted(issues), eligible_honest_control=eligible, safety=safety,
                 withheld=withheld, relay_changes=transitions, phases_observed=observed, suppressed=suppressed,
                 zero_exposure=[n for n, count in suppressed.items() if not count],
