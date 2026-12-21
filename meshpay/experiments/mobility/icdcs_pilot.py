@@ -23,7 +23,7 @@ def review(folder, spec):
                     min_velocity=.5, max_velocity=2, node_range=30, area_width=200,
                     area_height=160, max_store_bundles=0, max_bundles_per_exchange=64)
     issues = list(result["issues"])
-    issues.extend("config_" + k for k, v in expected.items() if config.get(k) != v)
+    issues.extend("config_" + k for k, v in expected.items() if k not in config or config[k] != v)
     arrivals = {e["order_id"] for e in records(folder / "traces/payments.jsonl")
                 if e["event"] == "transfer_order_delivered_to_authority"}
     initial = {}
@@ -89,7 +89,7 @@ def main():
     metadata = dict(spec, environment=env, revision=revision, host=platform.node(),
                     start_utc=datetime.now(timezone.utc).isoformat(),
                     free_bytes=shutil.disk_usage(target).free)
-    (target / "manifest.json").write_text(json.dumps(metadata, indent=2) + "\\n")
+    (target / "manifest.json").write_text(json.dumps(metadata, indent=2) + "\n")
     subprocess.run(spec["command"], cwd=root, env={**os.environ, **env}, check=True)
     summary = review(target / "run-0000", spec)
     output = json.dumps(summary, indent=2)

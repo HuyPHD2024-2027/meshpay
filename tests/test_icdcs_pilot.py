@@ -58,3 +58,21 @@ class PilotTests(unittest.TestCase):
                 self.assertEqual(bool(check["issues"]), not growth)
                 self.assertEqual(check["deadline_hits"], 1)
                 self.assertEqual(check["accepted"], 0)
+
+    def test_run_records_one_command_without_starting_mininet(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "results/icdcs27/pilot-2-seed30"
+            with patch.object(pilot, "__file__", str(Path(temp) / "a/b/c/pilot.py")), \
+                    patch.object(sys, "argv", ["pilot", "--run"]), \
+                    patch.object(pilot.os, "geteuid", return_value=0), \
+                    patch.dict(pilot.os.environ, WMEDIUMD_DIR=temp), \
+                    patch.object(pilot.subprocess, "check_output", side_effect=["abc123", ""]), \
+                    patch.object(pilot.subprocess, "run") as run, \
+                    patch.object(pilot, "review", return_value={"issues": []}):
+                pilot.main()
+                run.assert_called_once()
+                manifest = json.loads((path / "manifest.json").read_text())
+                self.assertEqual(run.call_args.args[0], manifest["command"])
+                self.assertEqual(manifest["expected"], 240)
+                self.assertEqual(manifest["revision"], "abc123")
+                self.assertEqual(json.loads((path / "review.json").read_text()), {"issues": []})
