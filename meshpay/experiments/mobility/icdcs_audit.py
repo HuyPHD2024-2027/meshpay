@@ -68,6 +68,7 @@ def audit(folder, spec):
     created, certified, accepted = {}, {}, set()
     transitions = {node: [] for node in spec["relays"]}
     observed = {a: [] for a in spec["validators"]}
+    withheld = dict.fromkeys(spec["validators"], 0)
     signed = 0
     for e in records(folder / "payment.log"):
         event, oid, t = e["event"], e.get("order_id"), e["time"]
@@ -80,6 +81,12 @@ def audit(folder, spec):
                 transitions[e["node"]].append((e["active"], t - t0))
         if event == "authority_phase_observed" and e["actor"] in observed:
             observed[e["actor"]].append((e["phase"], t - t0))
+        if (event == "byzantine_action_accepted" and e.get("actor") in withheld
+                and e.get("reason") in {"authority_remained_silent", "selective_withhold_applied"}
+                and t0 <= t <= end):
+            withheld[e["actor"]] += 1
+            if spec["timed"] and e.get("phase") != "during_attack":
+                issues.add("withholding_outside_fault")
         if not t0 <= t <= end:
             continue
         if event == "payment_created":
@@ -103,6 +110,8 @@ def audit(folder, spec):
     for node, changes in transitions.items():
         if [active for active, _ in changes] != [True, False]:
             issues.add("missing_relay_transition")
+        elif spec["timed"] and not (120 <= changes[0][1] < 240 <= changes[1][1] < duration):
+            issues.add("unexpected_relay_window")
         elif not spec["timed"] and (changes[0][1] > 0 or changes[1][1] < window):
             issues.add("short_relay_window")
         path = folder / "traces" / f"router-{node}.jsonl.gz"
@@ -133,7 +142,7 @@ def audit(folder, spec):
     eligible = (not issues and not transitions and not observed and signed > 0
                 and bool(certified) and safety.get("conflicting_certificates") == 0)
     return dict(issues=sorted(issues), eligible_honest_control=eligible, safety=safety,
-                relay_changes=transitions, phases_observed=observed, suppressed=suppressed,
+                withheld=withheld, relay_changes=transitions, phases_observed=observed, suppressed=suppressed,
                 zero_exposure=[n for n, count in suppressed.items() if not count],
                 certifications_per_10s=bins, certified_tps=sum(bins) / window if not issues else None,
                 requests=rows)

@@ -1,5 +1,6 @@
 import gzip
 import json
+import runpy
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,7 +8,11 @@ from pathlib import Path
 from meshpay.experiments.benchmark.actor_clock import actor_clock, phase_at
 from meshpay.experiments.mobility.icdcs2027 import CLIENTS, VALIDATORS, cases, case, manifest
 from meshpay.experiments.mobility.icdcs_audit import audit, cohort, first_votes, recovery
-from meshpay.payments.byzantine_nodes.byzantine_profiles import load_byzantine_plan
+
+# The package initializer imports Mininet stations. Exercise the real standalone
+# profile parser without importing or mocking the wireless runtime.
+load_byzantine_plan = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+    "meshpay/payments/byzantine_nodes/byzantine_profiles.py"))["load_byzantine_plan"]
 
 
 class StudyTests(unittest.TestCase):
