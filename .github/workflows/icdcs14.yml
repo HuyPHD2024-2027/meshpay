@@ -13,6 +13,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github
+            meshpay
+            tests
       - run: which pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
       - run: python3 .github/reading.py
       - uses: actions/upload-artifact@v4
