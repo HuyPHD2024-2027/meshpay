@@ -10,13 +10,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github
-            meshpay
-            tests
+      - name: Fetch study files at this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1 --wildcards '*/.github/reading.py'
       - run: which pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
       - run: python3 .github/reading.py
       - uses: actions/upload-artifact@v4
