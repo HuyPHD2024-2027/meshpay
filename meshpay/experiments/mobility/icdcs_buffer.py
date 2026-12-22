@@ -19,7 +19,8 @@ STORES = (0, 16, 32, 128, 512)
 SEEDS = (30, 31, 32)
 
 
-def plan(root: Path, rate: float = 1.0):
+def plan(root: Path, rate: float = 1):
+    rate = next(x for x in LOADS if x == rate)
     base = root / "results/icdcs27"
     for store in STORES:
         for seed in SEEDS:
@@ -109,7 +110,7 @@ def execute(out: Path, entries, resume: bool):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rate", type=float, choices=LOADS, default=1.0)
+    parser.add_argument("--rate", type=float, choices=LOADS, default=1)
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
