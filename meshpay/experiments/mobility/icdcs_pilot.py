@@ -21,7 +21,8 @@ def review(folder, spec, *, include_rows=False):
                     routing="epidemic", medium="adhoc", payment_rate=spec["rate"], seed=spec["seed"],
                     duration=120, settle_time=60, warmup=5, no_mobility=False,
                     min_velocity=.5, max_velocity=2, node_range=30, area_width=200,
-                    area_height=160, max_store_bundles=0, max_bundles_per_exchange=64)
+                    area_height=160, max_store_bundles=spec.get("store", 0),
+                    max_bundles_per_exchange=spec.get("exchange", 64))
     issues = list(result["issues"])
     issues.extend("config_" + k for k, v in expected.items() if k not in config or config[k] != v)
     arrivals = {e["order_id"] for e in records(folder / "traces/payments.jsonl")

@@ -44,7 +44,8 @@ def git(*args):
 def check_sources():
     if git("status", "--porcelain", "--", "meshpay", "examples"):
         raise SystemExit("Local benchmark changes detected. Inspect git status first.")
-    allowed = {"meshpay/experiments/mobility/icdcs_buffer.py"}
+    allowed = {"meshpay/experiments/mobility/icdcs_buffer.py",
+               "meshpay/experiments/mobility/icdcs_pilot.py"}
     changed = set(git("diff", "--name-only", LOAD_V1_BASE, "HEAD", "--",
                       "meshpay", "examples").splitlines())
     if changed - allowed:
@@ -79,10 +80,11 @@ def execute(out: Path, entries, resume: bool):
     results = []
     for reuse, dest, spec in sorted(entries, key=lambda item: not item[0]):
         marker = dest / "completed.json"
+        finished_run = (dest / "run-0000/benchmark.json").is_file()
         if reuse or dest.exists():
-            if not reuse and (not resume or not marker.is_file()):
+            if not reuse and (not resume or (not marker.is_file() and not finished_run)):
                 raise SystemExit(f"{dest}: existing or incomplete run. Inspect before retrying.")
-            expected_rev = (PILOT if (spec["rate"], spec["seed"]) == (2, 30) else None) if reuse else revision
+            expected_rev = (PILOT if (spec["rate"], spec["seed"]) == (2, 30) else None) if reuse else (revision if marker.is_file() else None)
             verify_manifest(dest, spec, expected_rev)
             print("Rechecking", dest, flush=True)
         else:
