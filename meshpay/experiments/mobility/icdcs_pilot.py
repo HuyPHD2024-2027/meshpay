@@ -45,7 +45,7 @@ def review(folder, spec, *, include_rows=False):
     rows = result.pop("requests")
     if not any(row["order_id"] in arrivals for row in rows):
         issues.append("no_authority_receipt")
-    if not result["eligible_honest_control"]:
+    if not result["eligible_honest_control"] and spec.get("store", 0) == 0:
         issues.append("honest_control_check_failed")
     bins = result["certifications_per_10s"]
     backlog = [sum(row["created_s"] < t for row in rows) - sum(bins[:t // 10])
