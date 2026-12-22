@@ -14,11 +14,11 @@ from .icdcs2027 import case, manifest
 from .icdcs_audit import audit, records
 
 
-def review(folder, spec):
+def review(folder, spec, *, include_rows=False):
     result = audit(folder, spec)
     config = json.loads((folder / "benchmark_config.json").read_text())
     expected = dict(clients=16, authorities=8, attack="none", byzantine_config=None,
-                    routing="epidemic", medium="adhoc", payment_rate=2, seed=30,
+                    routing="epidemic", medium="adhoc", payment_rate=spec["rate"], seed=spec["seed"],
                     duration=120, settle_time=60, warmup=5, no_mobility=False,
                     min_velocity=.5, max_velocity=2, node_range=30, area_width=200,
                     area_height=160, max_store_bundles=0, max_bundles_per_exchange=64)
@@ -50,7 +50,7 @@ def review(folder, spec):
     backlog = [sum(row["created_s"] < t for row in rows) - sum(bins[:t // 10])
                for t in range(10, 181, 10)]
     deadlines = [row["deadlines"][60] for row in rows]
-    return dict(issues=issues, scheduled=spec["expected"], submission_reports=submitted,
+    summary = dict(issues=issues, scheduled=spec["expected"], submission_reports=submitted,
                 created=len(rows), received_at_authority=sum(r["order_id"] in arrivals for r in rows),
                 orders_with_verified_returns=sum(bool(r["replies_s"]) for r in rows),
                 network_growth=sorted(growth),
@@ -59,6 +59,9 @@ def review(folder, spec):
                 incomplete_windows=deadlines.count(None), pending_every_10s=backlog,
                 last_30s_injection_certified_tps=sum(bins[9:12]) / 30,
                 certifications_per_10s=bins, safety=result["safety"])
+    if include_rows:
+        summary["requests"] = rows
+    return summary
 
 
 def main():
