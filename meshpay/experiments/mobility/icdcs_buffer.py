@@ -84,7 +84,7 @@ def execute(out: Path, entries, resume: bool):
         if reuse or dest.exists():
             if not reuse and (not resume or (not marker.is_file() and not finished_run)):
                 raise SystemExit(f"{dest}: existing or incomplete run. Inspect before retrying.")
-            expected_rev = (PILOT if (spec["rate"], spec["seed"]) == (2, 30) else None) if reuse else (revision if marker.is_file() else None)
+            expected_rev = PILOT if (reuse and (spec["rate"], spec["seed"]) == (2, 30)) else None
             verify_manifest(dest, spec, expected_rev)
             print("Rechecking", dest, flush=True)
         else:
