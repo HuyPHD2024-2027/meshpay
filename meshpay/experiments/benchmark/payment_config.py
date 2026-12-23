@@ -91,6 +91,8 @@ class MeshPayBenchmarkConfig:
     legacy_vaccine_pruning: bool = False
     max_store_bundles: int = 0
     max_store_bytes: int = 0
+    quorum_policy: str = "off"
+    quorum_deadline: float = 60.0
     bundle_ttl: float = 900.0
     mobility_profile: str = "uniform"
     wifi_mode: str = "g"
@@ -128,6 +130,10 @@ class MeshPayBenchmarkConfig:
             raise ValueError("--max-store-bundles must be >= 0")
         if self.max_store_bytes < 0:
             raise ValueError("--max-store-bytes must be >= 0")
+        if self.quorum_policy not in {"off", "deadline_only", "unauth_vaccine", "merge", "merge_prune", "full"}:
+            raise ValueError("--quorum-policy unsupported")
+        if self.quorum_deadline <= 0:
+            raise ValueError("--quorum-deadline must be > 0")
         if self.mobility_profile not in {
             "uniform",
             "mixed_bimodal",

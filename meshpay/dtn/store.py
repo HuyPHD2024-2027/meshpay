@@ -11,6 +11,12 @@ from pathlib import Path
 from typing import Iterable, List, Optional
 
 from meshpay.dtn.bundle import Bundle
+from meshpay.dtn.quorum_policy import (
+    QuorumPolicy,
+    QuorumStateSlot,
+    extract_meta,
+    verify_confirmation_certificate,
+)
 
 
 _METRIC_EVENTS = {
@@ -52,10 +58,30 @@ class BundleStore:
         max_events: int = 0,
         max_bundles: int = 0,
         max_bytes: int = 0,
+        quorum_policy: str | None = None,
+        quorum_deadline: float | None = None,
+        node: str = "",
     ) -> None:
         self.path = Path(path) if path is not None else Path("")
 
         self.legacy_vaccine_pruning = _env_true("MESHPAY_DTN_LEGACY_VACCINE_PRUNING", False)
+        resolved_policy = (
+            quorum_policy
+            if quorum_policy is not None
+            else os.environ.get("MESHPAY_QUORUM_POLICY", "off").strip().lower()
+        )
+        resolved_deadline = (
+            float(quorum_deadline)
+            if quorum_deadline is not None
+            else float(os.environ.get("MESHPAY_QUORUM_DEADLINE", "60.0"))
+        )
+        self.quorum = QuorumPolicy(
+            policy=resolved_policy,
+            deadline_s=resolved_deadline,
+            node=node,
+        )
+        if self.quorum.policy == "unauth_vaccine":
+            self.legacy_vaccine_pruning = True
         self._write_event_log = _env_true("MESHPAY_DTN_EVENT_LOG", False)
         self._write_delivered_log = _env_true("MESHPAY_DTN_DELIVERED_LOG", False)
         self._event_filter = os.environ.get("MESHPAY_DTN_EVENT_FILTER", "metrics").strip().lower()
@@ -73,6 +99,9 @@ class BundleStore:
         self._confirmed_order_ids: set[str] = set()
         self._delivered_ids: set[str] = set()
         self._bundle_order_ids: dict[str, str] = {}
+        self._quorum_states: dict[tuple[str, int], QuorumStateSlot] = {}
+        self._quorum_tombstones: set[tuple[str, int]] = set()
+        self._bundle_state_keys: dict[str, tuple[str, int]] = {}
         self._add_version: int = 0
         self._remove_version: int = 0
 
@@ -88,6 +117,12 @@ class BundleStore:
             "capacity_drops": 0,
             "confirmation_prunes": 0,
             "superseded_drops": 0,
+            "qae_merges": 0,
+            "qae_verified_prunes": 0,
+            "qae_rejected_forged_prunes": 0,
+            "qae_tombstone_suppressions": 0,
+            "qae_fair_share_evictions": 0,
+            "qae_admission_rejects": 0,
             "events_recorded": 0,
             "events_written": 0,
             "delivered_written": 0,
@@ -152,6 +187,10 @@ class BundleStore:
                     and self._order_id_for_bundle(bundle) in self._confirmed_order_ids):
                 self.diagnostics["superseded_drops"] += 1
                 return False
+
+            if self.quorum.uses_merge:
+                return self._save_with_quorum_unlocked(bundle, evictions)
+
             is_new = bundle.bundle_id not in self._bundles
             if is_new and (self.max_bundles > 0 or self.max_bytes > 0):
                 self._prune_expired_unlocked()
@@ -365,7 +404,113 @@ class BundleStore:
                 self.record_event({"event": "bundle_expired", "bundle_id": bid, "src": bundle.src,
                                    "dst": bundle.dst, "created_at": bundle.created_at, "ttl": bundle.ttl,
                                    "reason": "ttl_expired"})
-            self._bundles.pop(bid, None)
-            self._remove_version += 1
-            self._bundle_order_ids.pop(bid, None)
-            self.diagnostics["bundles_deleted"] += 1
+            self._remove_bundle_unlocked(bid)
+
+    def _remove_bundle_unlocked(self, bid: str) -> None:
+        self._bundles.pop(bid, None)
+        self._remove_version += 1
+        self._bundle_order_ids.pop(bid, None)
+        skey = self._bundle_state_keys.pop(bid, None)
+        if skey is not None and skey in self._quorum_states:
+            slot = self._quorum_states[skey]
+            if slot.request_bundle is not None and slot.request_bundle.bundle_id == bid:
+                slot.request_bundle = None
+            for auth, ab in list(slot.approvals.items()):
+                if ab.bundle_id == bid:
+                    slot.approvals.pop(auth, None)
+                    slot.weights.pop(auth, None)
+            if slot.request_bundle is None and not slot.approvals:
+                self._quorum_states.pop(skey, None)
+        self.diagnostics["bundles_deleted"] += 1
+
+    def _logical_slot_count_unlocked(self) -> int:
+        unmerged = sum(1 for bid in self._bundles if bid not in self._bundle_state_keys)
+        return len(self._quorum_states) + unmerged
+
+    def _save_with_quorum_unlocked(self, bundle: Bundle, evictions: list[dict]) -> bool:
+        if bundle.bundle_id in self._bundles:
+            return True
+
+        meta = extract_meta(bundle)
+        if self.quorum.uses_auth_prune and meta is not None and meta.kind == "confirmation_order":
+            if not verify_confirmation_certificate(bundle, self.quorum.certificate_verifier):
+                self.diagnostics["qae_rejected_forged_prunes"] += 1
+                return False
+            self._quorum_tombstones.add(meta.key)
+            self._confirmed_order_ids.add(meta.order_id)
+            slot = self._quorum_states.pop(meta.key, None)
+            if slot is not None:
+                for bid in list(slot.bundle_ids()):
+                    self._remove_bundle_unlocked(bid)
+                self.diagnostics["qae_verified_prunes"] += 1
+
+        if (self.quorum.uses_auth_prune and meta is not None
+                and meta.kind in {"transfer_order", "signed_transfer_order"}
+                and meta.key in self._quorum_tombstones):
+            self.diagnostics["qae_tombstone_suppressions"] += 1
+            return False
+
+        # In-place merge into an existing QuorumStateSlot uses zero extra slots.
+        if (meta is not None and meta.kind in {"transfer_order", "signed_transfer_order"}
+                and meta.key in self._quorum_states):
+            slot = self._quorum_states[meta.key]
+            slot.merge(bundle, meta)
+            self._bundles[bundle.bundle_id] = bundle
+            self._bundle_state_keys[bundle.bundle_id] = meta.key
+            self._index_bundle_unlocked(bundle)
+            self._add_version += 1
+            self.diagnostics["bundles_saved"] += 1
+            self.diagnostics["qae_merges"] += 1
+            self.new_bundle_event.set()
+            return True
+
+        # New slot or non-merged bundle: enforce logical slot cap.
+        if self.max_bundles > 0 or self.max_bytes > 0:
+            self._prune_expired_unlocked()
+            while self._bundles and (
+                (self.max_bundles > 0 and self._logical_slot_count_unlocked() >= self.max_bundles)
+                or (
+                    self.max_bytes > 0
+                    and sum(b.size_bytes for b in self._bundles.values()) + bundle.size_bytes
+                    > self.max_bytes
+                )
+            ):
+                victim_key, admit = self.quorum.select_victim_slot(
+                    self._quorum_states, meta, self.max_bundles
+                )
+                if not admit:
+                    self.diagnostics["qae_admission_rejects"] += 1
+                    self.diagnostics["capacity_drops"] += 1
+                    return False
+                if victim_key is not None and victim_key in self._quorum_states:
+                    vslot = self._quorum_states.pop(victim_key)
+                    for bid in list(vslot.bundle_ids()):
+                        self._remove_bundle_unlocked(bid)
+                        self.diagnostics["capacity_drops"] += 1
+                    if self.quorum.uses_fair_evict:
+                        self.diagnostics["qae_fair_share_evictions"] += 1
+                else:
+                    unmerged_victims = [b for bid, b in self._bundles.items() if bid not in self._bundle_state_keys]
+                    if not unmerged_victims:
+                        break
+                    victim = min(unmerged_victims, key=lambda b: (b.created_at, b.bundle_id))
+                    self._remove_bundle_unlocked(victim.bundle_id)
+                    self.diagnostics["capacity_drops"] += 1
+
+        self._bundles[bundle.bundle_id] = bundle
+        self._index_bundle_unlocked(bundle)
+        if meta is not None and meta.kind in {"transfer_order", "signed_transfer_order"}:
+            slot = QuorumStateSlot(
+                order_id=meta.order_id,
+                epoch=meta.epoch,
+                requester=meta.requester,
+                created_at=meta.created_at,
+                total_weight_units=meta.total_weight_units,
+            )
+            slot.merge(bundle, meta)
+            self._quorum_states[meta.key] = slot
+            self._bundle_state_keys[bundle.bundle_id] = meta.key
+        self._add_version += 1
+        self.diagnostics["bundles_saved"] += 1
+        self.new_bundle_event.set()
+        return True

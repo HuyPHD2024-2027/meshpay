@@ -89,6 +89,8 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
         max_store_bundles: int = 0,
         max_store_bytes: int = 0,
         endpoint_groups: Iterable[str] = (),
+        quorum_policy: str | None = None,
+        quorum_deadline: float | None = None,
     ) -> None:
         if discovery_mode not in {"adhoc", "mesh"}:
             raise ValueError("discovery_mode must be one of: adhoc, mesh")
@@ -99,6 +101,9 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
             store_path,
             max_bundles=max_store_bundles,
             max_bytes=max_store_bytes,
+            quorum_policy=quorum_policy,
+            quorum_deadline=quorum_deadline,
+            node=node,
         )
         self.relay_fault = RelayFaultPolicy(node)
         self.contact_budget = ContactBudget()
@@ -994,6 +999,18 @@ def parse_args() -> argparse.Namespace:
         default=[],
         help="BPv7 group/multicast endpoint ID(s) subscribed by this router.",
     )
+    parser.add_argument(
+        "--quorum-policy",
+        choices=["off", "deadline_only", "unauth_vaccine", "merge", "merge_prune", "full"],
+        default="off",
+        help="Optional QAE quorum-aware forwarding and buffer policy.",
+    )
+    parser.add_argument(
+        "--quorum-deadline",
+        type=float,
+        default=60.0,
+        help="Validation deadline D in seconds for QAE slack calculation.",
+    )
     return parser.parse_args()
 
 
@@ -1053,6 +1070,8 @@ def main() -> None:
         trace_file=args.trace_file, trace_seed=args.trace_seed,
         trace_scenario=args.trace_scenario, trace_role=args.trace_role,
         endpoint_groups=args.endpoint_group,
+        quorum_policy=args.quorum_policy,
+        quorum_deadline=args.quorum_deadline,
     )
     run_router(router)
 

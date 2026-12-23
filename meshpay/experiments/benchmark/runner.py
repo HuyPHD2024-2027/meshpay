@@ -384,6 +384,13 @@ def parse_args() -> argparse.Namespace:
                         help="Prune by unverified confirmation metadata (default: enabled only for trusted no-attack benchmarks).")
     parser.add_argument("--max-store-bundles", type=int, default=0)
     parser.add_argument("--max-store-bytes", type=int, default=0)
+    parser.add_argument(
+        "--quorum-policy",
+        choices=["off", "deadline_only", "unauth_vaccine", "merge", "merge_prune", "full"],
+        default="off",
+        help="Optional QAE quorum-aware forwarding and buffer policy.",
+    )
+    parser.add_argument("--quorum-deadline", type=float, default=60.0)
     parser.add_argument("--bundle-ttl", type=float, default=900.0,
                         help="Application-chosen BPv7 bundle lifetime in seconds.")
     parser.add_argument(
@@ -493,6 +500,8 @@ def build_config(args: argparse.Namespace) -> MeshPayBenchmarkConfig:
         ),
         max_store_bundles=args.max_store_bundles,
         max_store_bytes=args.max_store_bytes,
+        quorum_policy=args.quorum_policy,
+        quorum_deadline=args.quorum_deadline,
         bundle_ttl=float(getattr(args, "bundle_ttl", 900.0)),
         mobility_profile=args.mobility_profile,
         wifi_mode=args.wifi_mode,
@@ -1050,6 +1059,8 @@ def topology(config: MeshPayBenchmarkConfig, *, trace_enabled: bool = False) -> 
         max_bytes_per_exchange=config.max_bytes_per_exchange,
         max_store_bundles=config.max_store_bundles,
         max_store_bytes=config.max_store_bytes,
+        quorum_policy=config.quorum_policy,
+        quorum_deadline=config.quorum_deadline,
         bundle_ttl=config.bundle_ttl,
     )
 

@@ -79,6 +79,8 @@ class MeshPayRuntime:
         max_bytes_per_exchange: int = dtn_config.DEFAULT_MAX_BYTES_PER_EXCHANGE,
         max_store_bundles: int = 0,
         max_store_bytes: int = 0,
+        quorum_policy: str = "off",
+        quorum_deadline: float = 60.0,
     ) -> None:
         self.net = net
         self.clients = list(clients)
@@ -101,6 +103,8 @@ class MeshPayRuntime:
         self.max_bytes_per_exchange = max(1024, int(max_bytes_per_exchange))
         self.max_store_bundles = max(0, int(max_store_bundles))
         self.max_store_bytes = max(0, int(max_store_bytes))
+        self.quorum_policy = quorum_policy
+        self.quorum_deadline = float(quorum_deadline)
 
         self.file_offsets: dict[str, int] = {}
         self.processes = []
@@ -483,6 +487,8 @@ class MeshPayRuntime:
                 f"--max-bytes-per-exchange {self.max_bytes_per_exchange} "
                 f"--max-store-bundles {self.max_store_bundles} "
                 f"--max-store-bytes {self.max_store_bytes} "
+                f"--quorum-policy {shlex.quote(self.quorum_policy)} "
+                f"--quorum-deadline {self.quorum_deadline} "
                 f"--contact-miss-log-interval {dtn_config.DEFAULT_CONTACT_MISS_LOG_INTERVAL} "
                 f"--success-cooldown {dtn_config.DEFAULT_SUCCESS_COOLDOWN} "
                 f"> {shlex.quote(str(log_file))} 2>&1"

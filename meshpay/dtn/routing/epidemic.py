@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import List, Optional, Set
 
 from meshpay.dtn.bundle import Bundle
@@ -27,6 +28,15 @@ class EpidemicRouter(DTNRouter):
         bundles = local_snapshot if local_snapshot is not None else self.store.all()
         candidates = [b for b in bundles if b.bundle_id not in known
                       and b.dst != self.node and not b.expired()]
+        if self.store.quorum.policy != "off":
+            return self.store.quorum.rank_for_peer(
+                candidates,
+                known,
+                peer_node,
+                now=time.time(),
+                limit=self.max_bundles_per_exchange,
+                states_by_key=self.store._quorum_states,
+            )
         candidates.sort(key=lambda bundle: (bundle.dst != peer_node, bundle.created_at))
         return candidates[: self.max_bundles_per_exchange]
 
@@ -68,6 +78,8 @@ def main() -> None:
         trace_file=args.trace_file, trace_seed=args.trace_seed,
         trace_scenario=args.trace_scenario, trace_role=args.trace_role,
         endpoint_groups=args.endpoint_group,
+        quorum_policy=args.quorum_policy,
+        quorum_deadline=args.quorum_deadline,
     )
     run_router(router)
 
