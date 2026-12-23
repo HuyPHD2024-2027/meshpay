@@ -52,11 +52,11 @@ def _extract_single_payload(payload: Any, bundle: Bundle) -> Optional[BundleMeta
     order_id = data.get("order_id") or data.get("i")
     if not order_id:
         return None
-    order_id = str(order_id)
+    order_id = str(order_id).replace("-", "")
 
     if kind == "transfer_order":
         epoch = int(data.get("epoch", data.get("e", 0)))
-        requester = str(data.get("sender") or data.get("s") or bundle.src)
+        requester = str(data.get("sender") or data.get("s") or bundle.src).split("/", 1)[0]
         created_at = float(data.get("timestamp") or data.get("t") or bundle.created_at)
         return BundleMeta(
             kind="transfer_order",
@@ -79,7 +79,7 @@ def _extract_single_payload(payload: Any, bundle: Bundle) -> Optional[BundleMeta
         total_weight_units = int(vote.get("total_weight_units", vote.get("n", 0)))
         created_at = float(data.get("timestamp") or data.get("t") or bundle.created_at)
         # Signed approvals travel back to the requester (bundle.dst).
-        requester = str(bundle.dst)
+        requester = str(bundle.dst).split("/", 1)[0]
         return BundleMeta(
             kind="signed_transfer_order",
             order_id=order_id,
@@ -93,11 +93,15 @@ def _extract_single_payload(payload: Any, bundle: Bundle) -> Optional[BundleMeta
         )
 
     if kind == "confirmation_order":
-        epoch = int(data.get("quorum_epoch", data.get("e", 0)))
+        epoch = int(data.get("quorum_epoch", data.get("h", data.get("e", 0))))
         total_weight_units = int(data.get("total_weight_units", data.get("n", 0)))
-        requester = str(data.get("sender") or data.get("s") or bundle.src)
+        requester = str(data.get("sender") or data.get("s") or bundle.src).split("/", 1)[0]
         created_at = float(data.get("timestamp") or data.get("t") or bundle.created_at)
-        raw_votes = data.get("authority_votes") if "authority_votes" in data else data.get("v")
+        raw_votes = (
+            data.get("authority_votes")
+            if "authority_votes" in data
+            else (data.get("x") if "x" in data else data.get("v"))
+        )
         votes = tuple(v for v in raw_votes if isinstance(v, dict)) if isinstance(raw_votes, list) else ()
         return BundleMeta(
             kind="confirmation_order",

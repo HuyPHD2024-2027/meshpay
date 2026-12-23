@@ -233,3 +233,65 @@ def test_malformed_payload_falls_back_cleanly(tmp_path):
     b = Bundle.create(src="sta2", dst="sta3", payload={"unexpected": [1, 2, 3]}, ttl=300.0)
     assert store.save(b)
     assert store.has(b.bundle_id)
+
+
+def test_real_compact_confirmation_order_round_trip(tmp_path):
+    from uuid import UUID
+    from meshpay.payments.types.transaction import (
+        AuthorityVote,
+        ConfirmationOrder,
+        SignedTransferOrder,
+        TransferOrder,
+    )
+
+    oid = uuid4()
+    order = TransferOrder(
+        order_id=oid,
+        sender="sta1/u00001",
+        recipient="sta2/u00002",
+        amount=1,
+        sequence_number=1,
+        timestamp=time.time(),
+        signature="sig-sender",
+        epoch=0,
+    )
+    votes = [
+        AuthorityVote(
+            authority=f"auth{i}",
+            signature=f"sig-auth{i}",
+            epoch=0,
+            weight_units=125000,
+            total_weight_units=1000000,
+            committee_digest="digest",
+        )
+        for i in range(1, 7)
+    ]
+    conf = ConfirmationOrder(
+        order_id=oid,
+        transfer_order=order,
+        authority_votes=votes,
+        timestamp=time.time(),
+        quorum_epoch=0,
+        total_weight_units=1000000,
+        committee_digest="digest",
+    )
+    req_b = Bundle.create(src="sta1", dst="authorities", payload=order.to_dtn_payload())
+    conf_b = Bundle.create(src="sta1", dst="sta2", payload=conf.to_dtn_payload())
+    late_approval = SignedTransferOrder(
+        order_id=UUID(oid.hex),
+        transfer_order=order,
+        authority_vote=AuthorityVote("auth7", "sig-auth7", 0, 125000, 1000000, "digest"),
+        timestamp=time.time(),
+    )
+    late_b = Bundle.create(src="auth7", dst="sta1", payload=late_approval.to_dtn_payload())
+
+    assert verify_confirmation_certificate(conf_b)
+    store = BundleStore(tmp_path / "s", max_bundles=16, quorum_policy="full", node="sta16")
+    assert store.save(req_b)
+    assert store.save(conf_b)
+    assert not store.has(req_b.bundle_id)
+    assert store.has(conf_b.bundle_id)
+    assert store.diagnostics["qae_verified_prunes"] == 1
+    assert store.diagnostics["qae_rejected_forged_prunes"] == 0
+    assert not store.save(late_b)
+    assert store.diagnostics["qae_tombstone_suppressions"] == 1
