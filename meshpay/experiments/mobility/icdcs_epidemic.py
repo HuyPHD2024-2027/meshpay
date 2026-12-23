@@ -98,6 +98,8 @@ def summarize_run(block_name: str, tag: str, dest: Path, spec: dict) -> dict:
     hosts = breakdown(folder, rows)
     lt6 = sum(v["fewer_than_six_recipients"] for v in hosts.values())
     oth = sum(v["other_misses"] for v in hosts.values())
+    deadline_hits = sum(bool(r["deadlines"][60] and r["deadlines"][60]["success"]) for r in rows)
+    accepted = sum(bool(r["accepted"]) for r in rows)
     return {
         "block": block_name,
         "tag": tag,
@@ -110,10 +112,10 @@ def summarize_run(block_name: str, tag: str, dest: Path, spec: dict) -> dict:
         "k": len(spec["relays"]),
         "placement": spec["placement"],
         "created": len(rows),
-        "deadline_hits": res["deadline_hits"],
-        "p60": res["deadline_hits"] / len(rows),
+        "deadline_hits": deadline_hits,
+        "p60": deadline_hits / len(rows),
         "certified": sum(bins),
-        "accepted": res["accepted"],
+        "accepted": accepted,
         "certified_tps": sum(bins) / 180,
         "misses_lt6": lt6,
         "misses_other": oth,
