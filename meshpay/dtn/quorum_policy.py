@@ -399,9 +399,13 @@ class QuorumPolicy:
             inc_local = 1 if (self.node and inc_req == self.node) else 0
             inc_slack = (incoming_meta.created_at + self.deadline_s) - current
             inc_live = 1 if inc_slack >= 0.0 else 0
-            inc_gap = 6 if incoming_meta.kind == "transfer_order" else 5
-            inc_rank = (inc_local, inc_within, inc_live, -inc_gap, -inc_slack, incoming_meta.created_at, incoming_meta.key)
-            if inc_rank <= victim_rank:
+            victim_within = victim_rank[1]
+            victim_live = victim_rank[2]
+            # Reject only expired incoming bundles (vs live victim) or
+            # over-quota non-local flooders (vs under-quota victim).
+            # Never reject a live, under-quota honest request just because
+            # it has 0 signatures so far.
+            if (not inc_live and victim_live) or (not inc_local and not inc_within and victim_within):
                 return None, False
 
         return victim_key, True

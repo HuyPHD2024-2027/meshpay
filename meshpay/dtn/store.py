@@ -475,6 +475,16 @@ class BundleStore:
                     > self.max_bytes
                 )
             ):
+                unmerged_transit = [
+                    b for bid, b in self._bundles.items()
+                    if bid not in self._bundle_state_keys and b.src != self.quorum.node
+                ]
+                cert_cap = max(2, self.max_bundles // 4) if self.max_bundles > 0 else 0
+                if unmerged_transit and (not self._quorum_states or len(unmerged_transit) > cert_cap):
+                    victim = min(unmerged_transit, key=lambda b: (b.created_at, b.bundle_id))
+                    self._remove_bundle_unlocked(victim.bundle_id)
+                    self.diagnostics["capacity_drops"] += 1
+                    continue
                 victim_key, admit = self.quorum.select_victim_slot(
                     self._quorum_states, meta, self.max_bundles
                 )

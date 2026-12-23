@@ -295,3 +295,22 @@ def test_real_compact_confirmation_order_round_trip(tmp_path):
     assert store.diagnostics["qae_rejected_forged_prunes"] == 0
     assert not store.save(late_b)
     assert store.diagnostics["qae_tombstone_suppressions"] == 1
+
+
+def test_live_under_quota_honest_request_admitted_and_certs_do_not_starve_slots(tmp_path):
+    store = BundleStore(tmp_path / "s", max_bundles=8, quorum_policy="full", node="sta16")
+    now = time.time()
+    # Fill 6 slots with old transit confirmation_orders and 2 slots with active requests
+    for i in range(6):
+        oid = uuid4().hex
+        assert store.save(_cert_bundle(oid, [f"auth{a}" for a in range(1, 7)], requester=f"sta{i+1}"))
+    r1 = _req_bundle(uuid4().hex, "sta7", created_at=now)
+    r2 = _req_bundle(uuid4().hex, "sta8", created_at=now)
+    assert store.save(r1)
+    assert store.save(r2)
+
+    # A new live, under-quota honest request from sta9 MUST be admitted (evicting old transit cert, not rejecting!)
+    r3 = _req_bundle(uuid4().hex, "sta9", created_at=now + 1.0)
+    assert store.save(r3)
+    assert store.has(r3.bundle_id)
+    assert store.diagnostics["qae_admission_rejects"] == 0
