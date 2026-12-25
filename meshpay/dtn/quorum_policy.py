@@ -1,4 +1,4 @@
-"""Four-pillar Quorum-Aware Epidemic (QAE) policy adapter for DTN bundles."""
+"""Quorum-Aware Epidemic (QAE) policy adapter for DTN bundles."""
 
 from __future__ import annotations
 
@@ -268,6 +268,94 @@ class QuorumPolicy:
     def uses_fair_evict(self) -> bool:
         return self.policy == "full"
 
+    def _schedule(self, candidates, peer_ids, peer, states, now, limit, byte_limit):
+        """Reserve feasible completions, then share transit service in rounds."""
+        selected = []
+        remaining = math.inf if byte_limit is None else byte_limit
+        count = len(candidates) if limit is None else limit
+        groups, direct, fresh, certs, late = {}, [], [], [], []
+        deadlines = {}
+
+        def fits(items):
+            return (len(selected) + len(items) <= count and
+                    sum(max(1, b.size_bytes) + 512 for b in items) <= remaining)
+
+        def schedule(items):
+            nonlocal remaining
+            if not fits(items):
+                return False
+            remaining -= sum(max(1, b.size_bytes) + 512 for b in items)
+            selected.extend(items)
+            return True
+
+        for b in candidates:
+            m = extract_meta(b)
+            if m is None:
+                (direct if b.dst == peer else fresh).append((b.created_at, b.bundle_id, b))
+                continue
+            deadline = min(m.created_at + self.deadline_s, b.created_at + b.ttl)
+            item = (deadline, b.bundle_id, b)
+            if m.kind == "confirmation_order":
+                certs.append((0, b.bundle_id, b))
+            elif deadline < now:
+                late.append(item)
+            elif m.kind == "signed_transfer_order":
+                groups.setdefault(m.key, []).append((m, b))
+                deadlines[m.key] = min(deadline, deadlines.get(m.key, deadline))
+            else:
+                (direct if b.dst == peer else fresh).append(item)
+
+        prefixes = []
+        transit = {}
+        for key, items in groups.items():
+            items.sort(key=lambda pair: (-pair[0].weight_units, pair[0].authority, pair[1].bundle_id))
+            if items[0][1].dst != peer:
+                transit[key] = items
+                continue
+            direct.extend((deadlines[key], b.bundle_id, b) for m,b in items)
+            slot = states.get(key)
+            if not slot or slot.total_weight_units <= 0:
+                continue
+            gap = (2 * slot.total_weight_units) // 3 + 1
+            seen = {a for a,b in slot.approvals.items() if b.bundle_id in peer_ids and not b.expired(now)}
+            gap -= sum(slot.weights[a] for a in seen)
+            if gap <= 0:
+                continue
+            prefix = []
+            for m,b in items:
+                if m.authority in seen or m.total_weight_units != slot.total_weight_units:
+                    continue
+                seen.add(m.authority)
+                prefix.append(b)
+                gap -= m.weight_units
+                if gap <= 0:
+                    prefixes.append((deadlines[key], len(prefix), key, prefix))
+                    break
+
+        for _, _, _, prefix in sorted(prefixes):
+            schedule(prefix)
+        reserved = {b.bundle_id for b in selected}
+        for queue in (direct, certs, fresh):
+            for _, bid, b in sorted(queue):
+                if bid not in reserved:
+                    schedule([b])
+        while transit and len(selected) < count:
+            order = sorted(transit, key=lambda k: (deadlines[k],
+                           -sum(m.weight_units for m,b in transit[k]), k))
+            for key in order:
+                items = transit[key]
+                while items:
+                    _, b = items.pop(0)
+                    if schedule([b]):
+                        break
+                if not items:
+                    del transit[key]
+                if len(selected) == count:
+                    break
+        for _, _, b in sorted(late):
+            schedule([b])
+        return selected
+
     def rank_for_peer(
         self,
         candidates: List[Bundle],
@@ -276,6 +364,7 @@ class QuorumPolicy:
         *,
         now: Optional[float] = None,
         limit: Optional[int] = None,
+        byte_limit: Optional[int] = None,
         states_by_key: Optional[Dict[Tuple[str, int], QuorumStateSlot]] = None,
     ) -> List[Bundle]:
         """Rank candidate bundles for transmission to peer_node."""
@@ -288,6 +377,8 @@ class QuorumPolicy:
 
         current = time.time() if now is None else now
         states = states_by_key or {}
+        if self.policy == "full":
+            return self._schedule(candidates, peer_ids, peer_node, states, current, limit, byte_limit)
 
         def _key(bundle: Bundle) -> tuple:
             direct_rank = 0 if bundle.dst == peer_node else 1
@@ -296,7 +387,7 @@ class QuorumPolicy:
                 return (direct_rank, 2, 0, 0, 0.0, bundle.created_at, bundle.bundle_id)
 
             deadline_at = meta.created_at + self.deadline_s
-            slack = deadline_at - current
+            slack = min(deadline_at, bundle.created_at + bundle.ttl) - current
             expired_deadline = 0 if slack >= 0.0 else 1
 
             if self.policy in {"deadline_only", "unauth_vaccine"}:
@@ -355,57 +446,22 @@ class QuorumPolicy:
             )
             return victim_key, True
 
-        # Count slots per requester for fair-share quota.
-        counts: Dict[str, int] = {}
-        for slot in states_by_key.values():
-            counts[slot.requester] = counts.get(slot.requester, 0) + 1
-        active_requesters = max(1, len(counts))
-        quota = max(1, math.ceil(max(1, max_bundles) / active_requesters))
+        # Rank the prospective population together, including the arrival.
+        entries = {k: (s.requester, s.created_at, s.remaining_quorum_gap())
+                   for k, s in states_by_key.items()}
+        if incoming_meta is not None and incoming_meta.kind != "confirmation_order":
+            m = incoming_meta
+            q = (2*m.total_weight_units)//3 + 1 if m.total_weight_units else 6
+            entries[m.key] = (m.requester, m.created_at, max(0, q - m.weight_units))
+        counts = {}
+        for requester, _, _ in entries.values():
+            counts[requester] = counts.get(requester, 0) + 1
+        quota = math.ceil((max_bundles or len(entries)) / len(counts))
 
-        def _retention_rank(
-            requester: str,
-            created_at: float,
-            remaining_gap: int,
-            key_tie: Tuple[str, int],
-        ) -> tuple:
-            is_local = 1 if (self.node and requester == self.node) else 0
-            within_quota = 1 if counts.get(requester, 0) <= quota else 0
-            slack = (created_at + self.deadline_s) - current
-            is_live = 1 if slack >= 0.0 else 0
-            # Higher retention tuple = MORE valuable to keep.
-            return (is_local, within_quota, is_live, -remaining_gap, -slack, created_at, key_tie)
+        def retention(key):
+            requester, start, gap = entries[key]
+            return (requester == self.node, start + self.deadline_s >= current,
+                    counts[requester] <= quota, -gap, -start)
 
-        victim_key = min(
-            states_by_key,
-            key=lambda k: _retention_rank(
-                states_by_key[k].requester,
-                states_by_key[k].created_at,
-                states_by_key[k].remaining_quorum_gap(),
-                k,
-            ),
-        )
-        victim_slot = states_by_key[victim_key]
-        victim_rank = _retention_rank(
-            victim_slot.requester,
-            victim_slot.created_at,
-            victim_slot.remaining_quorum_gap(),
-            victim_key,
-        )
-
-        if incoming_meta is not None:
-            inc_req = incoming_meta.requester
-            inc_count = counts.get(inc_req, 0) + 1
-            inc_within = 1 if inc_count <= quota else 0
-            inc_local = 1 if (self.node and inc_req == self.node) else 0
-            inc_slack = (incoming_meta.created_at + self.deadline_s) - current
-            inc_live = 1 if inc_slack >= 0.0 else 0
-            victim_within = victim_rank[1]
-            victim_live = victim_rank[2]
-            # Reject only expired incoming bundles (vs live victim) or
-            # over-quota non-local flooders (vs under-quota victim).
-            # Never reject a live, under-quota honest request just because
-            # it has 0 signatures so far.
-            if (not inc_live and victim_live) or (not inc_local and not inc_within and victim_within):
-                return None, False
-
-        return victim_key, True
+        victim = min(sorted(entries, reverse=True), key=retention)
+        return (victim, True) if victim in states_by_key else (None, False)

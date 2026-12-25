@@ -46,7 +46,11 @@ def test_persistent_relay(tmp_path):
     controller.end_persistent_relay()
     controller.cleanup()
     assert changes==[("sta1",True),("sta1",False)]
-    assert [r["event"] for r in events]==["attack_configured","attack_started","attack_stopped","attack_cleanup"]
+    assert [r["event"] for r in events]==[
+        "attack_configured","relay_policy_applied","attack_started",
+        "relay_policy_applied","attack_stopped","attack_cleanup"]
+    assert [(r["node"],r["active"]) for r in events
+            if r["event"]=="relay_policy_applied"]==changes
     assert not json.loads((tmp_path/"attack_metadata.json").read_text())["relay_policy_active"]
 
 

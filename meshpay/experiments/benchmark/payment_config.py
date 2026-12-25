@@ -12,6 +12,7 @@ from meshpay.payments.byzantine_nodes import load_byzantine_plan
 from meshpay.paths import ROOT as ROOT_DIR, ROUTING_ROOT
 ROUTER_FILES = {name: ROUTING_ROOT / filename for name, filename in {
     'epidemic': 'epidemic.py', 'spray-and-wait': 'spray_and_wait.py', 'prophet': 'prophet.py',
+    'rapid_deadline': 'rapid_deadline.py',
 }.items()}
 VALID_WIFI_MODES = ("g", "ax2", "ax5", "ax")
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from meshpay.paths import ROOT, PACKAGE_ROOT, CONFIGS_ROOT, NATIVE_ROOT, ROUTING_ROOT
 
 LEGACY_PACKAGES = {"dtn", "attacks", "analysis", "experiments"}
-ROUTERS = ("epidemic.py", "spray_and_wait.py", "prophet.py")
+ROUTERS = ("epidemic.py", "spray_and_wait.py", "prophet.py", "rapid_deadline.py")
 
 
 def _module_exists(module: str) -> bool:

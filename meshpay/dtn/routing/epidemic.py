@@ -35,13 +35,14 @@ class EpidemicRouter(DTNRouter):
                 peer_node,
                 now=time.time(),
                 limit=self.max_bundles_per_exchange,
-                states_by_key=self.store._quorum_states,
+                byte_limit=self.max_bytes_per_exchange,
+                states_by_key=self.store.quorum_snapshot(),
             )
         candidates.sort(key=lambda bundle: (bundle.dst != peer_node, bundle.created_at))
         return candidates[: self.max_bundles_per_exchange]
 
 
-def main() -> None:
+def main(router_class=EpidemicRouter) -> None:
     args = parse_args()
 
     if args.inject:
@@ -52,7 +53,7 @@ def main() -> None:
         inject_bundle(args)
         return
 
-    router = EpidemicRouter(
+    router = router_class(
         node=args.node,
         store_path=args.store,
         discovery_port=args.discovery_port,

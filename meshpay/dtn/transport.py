@@ -48,6 +48,9 @@ class TCPExchangeMixin:
         line = _encode_message(msg)
         writer.write(line)
         size = len(line.encode("utf-8"))
+        if msg.get("type") == "summary" and self.store.max_bytes and self.trace:
+            self.trace.record_event(dict(event="summary_sent", size_bytes=size,
+                routing_bytes=len(_encode_message(msg["routing"]).encode()) if msg.get("routing") else 0))
         radio_session = getattr(writer, "radio_session", None)
         if radio_session is not None:
             radio_session.message("send", msg, size)
@@ -266,7 +269,7 @@ class TCPExchangeMixin:
 
                 peer_node = str(request["node"])
                 peer_ids = self._observe_peer_inventory(peer_node, request)
-                if not request.get("contact_continuation"):
+                if not request.get("contact_continuation") or hasattr(self,"opportunity"):
                     self.observe_peer_summary(peer_node, request)
 
                 # Retain all stored/delivered bundle IDs in local_ids so the peer
@@ -275,15 +278,16 @@ class TCPExchangeMixin:
                 # to relay-visible bundles for outbound forwarding.
                 local_bundles, local_ids = self.store.snapshot()
                 local_bundles = self._relay_visible_bundles(local_bundles, peer_node)
+                opening = self._summary_message(peer_node, local_bundles, local_ids)
                 bundles_for_peer = self._bounded_bundles(
                     self.select_bundles_for_peer(
                         peer_ids, peer_node, local_snapshot=local_bundles
-                    )
+                    ), len(_encode_message(opening).encode()) if self.store.max_bytes else 0
                 )
 
                 sent_bytes += self._send(
                     writer,
-                    self._summary_message(peer_node, local_bundles, local_ids),
+                    opening,
                 )
                 sent_bytes += self._send(
                     writer,
@@ -564,11 +568,10 @@ class TCPExchangeMixin:
                 # 2. Send opening summary immediately (don't wait for server reply).
                 phase = "sv_send"
                 t_p0 = time.perf_counter()
-                sent_bytes += self._send(
-                    writer,
-                    {**self._summary_message(peer_node, local_bundles, local_ids),
-                     **({"contact_continuation": True} if round_index else {})},
-                )
+                opening = self._summary_message(peer_node, local_bundles, local_ids)
+                if round_index:
+                    opening["contact_continuation"] = True
+                sent_bytes += self._send(writer, opening)
                 writer.flush()
                 t_p1 = time.perf_counter()
 
@@ -581,7 +584,9 @@ class TCPExchangeMixin:
                     raise ConnectionError("peer closed persistent exchange session")
 
                 peer_ids = self._observe_peer_inventory(peer_node, response)
-                if round_index == 0:
+                if round_index == 0 or hasattr(self,"opportunity"):
+                    if round_index:
+                        response["contact_continuation"] = True
                     self.observe_peer_summary(peer_node, response)
 
                 # 4. Receive server bundle batch.
@@ -598,7 +603,8 @@ class TCPExchangeMixin:
                 local_bundles, _ = self.store.snapshot()
                 bundles_for_peer = self._bounded_bundles(
                     self.select_bundles_for_peer(peer_ids, peer_node,
-                        local_snapshot=self._relay_visible_bundles(local_bundles, peer_node))
+                        local_snapshot=self._relay_visible_bundles(local_bundles, peer_node)),
+                    len(_encode_message(opening).encode()) if self.store.max_bytes else 0
                 )
                 outgoing_batch = self._bundles_to_batch(bundles_for_peer, peer_node)
                 outgoing_batch["ack_ids"], outgoing_batch["ack_inventory"] = self._retained_batch_receipt(batch_data)

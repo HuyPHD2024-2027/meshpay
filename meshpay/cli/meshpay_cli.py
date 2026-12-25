@@ -99,6 +99,10 @@ class MeshPayRuntime:
         self.payment_poll_interval = payment_poll_interval
         self.medium = medium
         self.bundle_ttl = float(bundle_ttl)
+        # Controlled comparison only. All arms use individual physical bundles
+        # and expire requests and approvals at the same application deadline.
+        self.request_expiry = os.environ.get("MESHPAY_REQUEST_EXPIRY") == "1"
+        self._request_deadlines = {}
         self.max_bundles_per_exchange = max(1, int(max_bundles_per_exchange))
         self.max_bytes_per_exchange = max(1024, int(max_bytes_per_exchange))
         self.max_store_bundles = max(0, int(max_store_bundles))
@@ -542,6 +546,7 @@ class MeshPayRuntime:
             "spray_and_wait.py",
             "meshpay/dtn/routing/prophet.py",
             "prophet.py",
+            "meshpay/dtn/routing/rapid_deadline.py", "rapid_deadline.py",
         ]
 
         for node in self.nodes:
@@ -793,7 +798,7 @@ class MeshPayRuntime:
         """
         payload = self.add_routing_hints(payload)
         payload_type = str(payload.get("type", ""))
-        if payload_type not in _BATCHABLE_PAYLOAD_TYPES:
+        if getattr(self, "request_expiry", False) or payload_type not in _BATCHABLE_PAYLOAD_TYPES:
             self.inject_payload(src_name, dst_name, payload)
             return
 
@@ -893,6 +898,17 @@ class MeshPayRuntime:
             payload=payload,
             ttl=self.bundle_ttl,
         )
+        if getattr(self, "request_expiry", False):
+            if payload.get("type") == "payload_batch":
+                raise ValueError("Request expiry requires separate bundles")
+            if payload.get("type") in ("transfer_order", "signed_transfer_order"):
+                data = payload["data"]
+                oid = str(data.get("i") or data["order_id"]).replace("-", "")
+                remaining = self._request_deadlines[oid] - bundle.created_at
+                if remaining <= 0:
+                    self.record_event({"event": "request_deadline_elapsed", "order_id": oid})
+                    return
+                bundle.ttl = min(remaining, bundle.ttl)
         bundle_id = bundle.bundle_id
 
         response = self._send_control_message(
@@ -935,6 +951,9 @@ class MeshPayRuntime:
                 "bundle_id": bundle_id,
                 "payload_type": payload.get("type"),
                 "payload_size_bytes": payload_size_bytes,
+                **({"expires_at": bundle.created_at + bundle.ttl,
+                    "request_key": str(payload["data"].get("i") or payload["data"].get("order_id")).replace("-", "")}
+                   if getattr(self, "request_expiry", False) else {}),
                 "sender": sender,
                 "recipient": recipient,
                 "amount": amount,
@@ -1443,6 +1462,19 @@ class MeshPayRuntime:
                 )
 
     def route_outgoing_object(self, src_node, obj) -> None:
+        if getattr(self, "request_expiry", False) and isinstance(obj, (SignedTransferOrder, ConfirmationOrder)):
+            # Compact approval payloads omit the original order. Check evidence
+            # before encoding in this omission-only benchmark.
+            from meshpay.payments.quorum import verify_authority_vote, has_weighted_quorum
+            order = obj.transfer_order
+            snapshot = src_node.weight_registry.snapshot_for_epoch(order.epoch)
+            if snapshot is None or obj.order_id != order.order_id:
+                raise ValueError("Missing or inconsistent order snapshot")
+            if isinstance(obj, SignedTransferOrder):
+                if not verify_authority_vote(order, obj.authority_vote, snapshot):
+                    raise ValueError("Invalid benchmark approval")
+            elif not has_weighted_quorum(order, obj.authority_votes, snapshot):
+                raise ValueError("Invalid benchmark certificate")
         payload = DTNAdapter.to_payload(obj)
         trace = getattr(self, "trace", None)
         if trace is not None and isinstance(obj, (SignedTransferOrder, ConfirmationOrder)):
@@ -1573,6 +1605,9 @@ class MeshPayRuntime:
         """
         event = dict(event)
         event.setdefault("time", time.time())
+        if getattr(self, "request_expiry", False) and event.get("event") == "payment_created":
+            oid = str(event["order_id"]).replace("-", "")
+            self._request_deadlines[oid] = event["time"] + self.quorum_deadline
         trace = getattr(self, "trace", None)
         if trace is not None:
             trace.legacy(event)

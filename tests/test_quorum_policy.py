@@ -314,3 +314,108 @@ def test_live_under_quota_honest_request_admitted_and_certs_do_not_starve_slots(
     assert store.save(r3)
     assert store.has(r3.bundle_id)
     assert store.diagnostics["qae_admission_rejects"] == 0
+
+
+def test_phase2_direct_completion_precedes_earlier_deadline(tmp_path):
+    router = EpidemicRouter(node="sta16", store_path=tmp_path, quorum_policy="full",
+                            max_bundles_per_exchange=1)
+    now = time.time()
+    early = _approval_bundle("early", "auth1", created_at=now-20)
+    later = [_approval_bundle("later", f"auth{i}", created_at=now-5) for i in range(6)]
+    for b in [early]+later:
+        assert router.store.save(b)
+    peer = {b.bundle_id for b in later[:-1]}
+    assert router.select_bundles_for_peer(peer, "sta1") == [later[-1]]
+    assert router.select_bundles_for_peer(set(), "sta1") == [early]
+
+
+def test_phase2_transit_round_and_byte_guard(tmp_path):
+    router = EpidemicRouter(node="sta16", store_path=tmp_path, quorum_policy="full",
+                            max_bundles_per_exchange=2)
+    now = time.time()
+    for i, oid in enumerate(("a", "b")):
+        for j in range(3):
+            assert router.store.save(_approval_bundle(oid, f"auth{j}", created_at=now-10+i))
+    selected = router.select_bundles_for_peer(set(), "sta8")
+    assert [b.payload["data"]["i"] for b in selected] == ["a","b"]
+    router.max_bytes_per_exchange = 512 + selected[0].size_bytes
+    assert len(router.select_bundles_for_peer(set(), "sta8")) == 1
+
+
+def test_phase2_prospective_admission_and_discard(tmp_path):
+    store = BundleStore(tmp_path, max_bundles=2, quorum_policy="full", node="sta16")
+    a = _req_bundle("a", "sta1")
+    b = _req_bundle("b", "sta1")
+    c = _req_bundle("c", "sta2")
+    for item in (a,b,c):
+        assert store.save(item)
+    assert store.has(c.bundle_id)
+    assert not store.save(_req_bundle("d","sta1"))
+    assert store.discard(c.bundle_id)
+    assert store.occupancy_sample()["logical_slots"] == 1
+
+
+def test_phase2_in_place_merge_respects_bytes(tmp_path):
+    a = _req_bundle("a")
+    b = _approval_bundle("a", "auth1")
+    store = BundleStore(tmp_path, max_bytes=a.size_bytes+b.size_bytes-1, quorum_policy="full")
+    assert store.save(a)
+    assert not store.save(b)
+    assert store.occupancy_sample()["stored_payload_bytes"] == a.size_bytes
+
+
+def test_phase2_shared_expiry_and_late_approval(monkeypatch):
+    from meshpay.cli.meshpay_cli import MeshPayRuntime
+    from types import SimpleNamespace
+    runtime = object.__new__(MeshPayRuntime)
+    runtime.net = {"auth1":SimpleNamespace(name="auth1")}
+    runtime.request_expiry = True
+    runtime.bundle_ttl = 900
+    runtime.trace = None
+    runtime._request_deadlines = {"a":time.time()+7}
+    events, injected = [], []
+    runtime.record_event = events.append
+    runtime.add_routing_hints = lambda p: p
+    def send(src, message):
+        injected.append(message["bundle"])
+        return {"type":"inject_ack","stored":True}
+    runtime._send_control_message = send
+    payload = _approval_bundle("a","auth1").payload
+    runtime.enqueue_payload("auth1","sta1", payload)
+    assert 0 < injected[0]["ttl"] <= 7
+    assert events[-1]["expires_at"] == runtime._request_deadlines["a"]
+    runtime._request_deadlines["a"] -= 10
+    runtime.enqueue_payload("auth1","sta1", payload)
+    assert len(injected) == 1
+    assert events[-1]["event"] == "request_deadline_elapsed"
+
+
+def test_phase2_matched_matrix(tmp_path):
+    from meshpay.experiments.mobility.icdcs_phase2 import POLICIES, cells, plan
+    entries = list(cells())
+    assert len(entries) == len(set(entries)) == 60
+    for b in (16,128):
+        for seed in range(20,30):
+            assert {p for s,cap,p in entries if seed==s and b==cap} == set(POLICIES)
+    for seed,slots,policy in entries:
+        _, spec = plan(tmp_path,seed,slots,policy,0)
+        assert spec["environment"]["MESHPAY_REQUEST_EXPIRY"] == "1"
+        assert spec["command"][spec["command"].index("--quorum-policy")+1] == policy
+
+
+def test_phase2_paired_report_excludes_pilot_and_rejects_mismatches():
+    import pytest
+    from meshpay.experiments.mobility.icdcs_phase2 import paired_report, cells
+    rows = [dict(seed=s,slots=b,policy=p,deadline_hits=30 if p=="full" else 18,
+                 requester_sequence=["sta1"]) for s,b,p in cells()]
+    pilot = dict(rows[0],seed=30,deadline_hits=0)
+    report = paired_report(rows+[pilot])
+    assert len(report) == 4
+    for comparison in report:
+        assert comparison["delta_p60"] == pytest.approx(.1)
+        assert comparison["interval95"] == pytest.approx([.1,.1])
+    rows[0]["requester_sequence"] = ["sta2"]
+    with pytest.raises(ValueError,match="Unmatched"):
+        paired_report(rows)
+    with pytest.raises(KeyError):
+        paired_report(rows[1:])

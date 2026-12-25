@@ -262,7 +262,7 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
                 )
             )
             self.record_event({"event": "buffer_sample",
-                               "stored_bundles": len(self.store.ids()),
+                               **self.store.occupancy_sample(),
                                "capacity_drops": self.store.diagnostics.get("capacity_drops", 0),
                                "buffer_model": (
                                    "bounded_in_memory_store"
@@ -290,6 +290,8 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
 
     def _bundles_to_batch(self, bundles: List[Bundle], peer_node: str) -> dict:
         """Pack bundles unchanged; optional metadata correlates trace receipts."""
+        if hasattr(self,"opportunity"):
+            self.opportunity(peer_node,sum(b.size_bytes for b in bundles))
         message = {
             "type": "bundle_batch",
             "bundles": [self.bundle_to_wire(b, peer_node) for b in bundles],
@@ -332,13 +334,13 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
                                    "peer": peer_node, "release_at": self.relay_fault._held_until[bundle.bundle_id]})
         return visible
 
-    def _bounded_bundles(self, bundles: List[Bundle]) -> List[Bundle]:
+    def _bounded_bundles(self, bundles: List[Bundle], summary_bytes=0) -> List[Bundle]:
         """Apply both bundle-count and approximate wire-byte contact budgets."""
         selected: List[Bundle] = []
-        used = 0
+        used = summary_bytes
         for bundle in bundles[: self.max_bundles_per_exchange]:
             estimated = max(1, int(bundle.size_bytes)) + 512
-            if selected and used + estimated > self.max_bytes_per_exchange:
+            if (selected or summary_bytes) and used + estimated > self.max_bytes_per_exchange:
                 break
             selected.append(bundle)
             used += estimated
@@ -570,6 +572,8 @@ class DTNRouter(TCPExchangeMixin, ContactDiscoveryMixin):
         })
         if self.is_local_destination(bundle):
             if self.store.mark_delivered(bundle, self.node):
+                if hasattr(self, "delivered"):
+                    self.delivered(bundle)
                 self._emit_delivery_event(bundle)
 
         return True

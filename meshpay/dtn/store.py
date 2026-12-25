@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import heapq
 import json
 import os
@@ -107,6 +108,8 @@ class BundleStore:
 
         self.max_events = max(0, int(max_events))
         self.max_bundles = max(0, int(max_bundles))
+        self.peak_payload = 0
+        self.replica_value = None
         self.max_bytes = max(0, int(max_bytes))
         self.events: list[dict] = []
 
@@ -169,6 +172,25 @@ class BundleStore:
             return bundle is not None and not bundle.expired()
 
     def save(self, bundle: Bundle) -> bool:
+        if not self.max_bytes:
+            return self._save(bundle)
+        with self._lock:
+            if bundle.bundle_id in self._bundles:
+                return not self._bundles[bundle.bundle_id].expired()
+            drops = self.diagnostics["capacity_drops"]
+            accepted = self._save(bundle)
+            size = sum(b.size_bytes for b in self._bundles.values())
+            if size > self.max_bytes:
+                raise RuntimeError("payload capacity exceeded")
+            delta = self.diagnostics["capacity_drops"] - drops
+            if size > self.peak_payload or delta:
+                self.peak_payload = max(size, self.peak_payload)
+                self.record_event(dict(event="payload_accounting", peak=self.peak_payload,
+                                       incoming=bundle.bundle_id, rejected=int(not accepted),
+                                       evicted=delta - int(not accepted)))
+            return accepted
+
+    def _save(self, bundle: Bundle) -> bool:
         """Admit a bundle and report actual retention; reject before eviction."""
         if bundle.expired() or bundle.size_bytes < 0:
             return False
@@ -206,6 +228,11 @@ class BundleStore:
                         self._bundles.values(),
                         key=lambda b: (0 if len(b.hops) > 1 else 1, b.created_at, b.bundle_id),
                     )
+                    if self.replica_value:
+                        victim = min([*self._bundles.values(), bundle], key=self.replica_value)
+                        if victim is bundle:
+                            self.diagnostics["capacity_drops"] += 1
+                            return False
                     self._bundles.pop(victim.bundle_id, None)
                     self._remove_version += 1
                     self._bundle_order_ids.pop(victim.bundle_id, None)
@@ -244,12 +271,24 @@ class BundleStore:
     def discard(self, bundle_id: str) -> bool:
         """Remove one stored bundle after an explicit relay decision."""
         with self._lock:
-            removed = self._bundles.pop(bundle_id, None)
-            self._bundle_order_ids.pop(bundle_id, None)
-            if removed is not None:
-                self._remove_version += 1
-                self.diagnostics["bundles_deleted"] += 1
-            return removed is not None
+            if bundle_id not in self._bundles:
+                return False
+            self._remove_bundle_unlocked(bundle_id)
+            return True
+
+    def occupancy_sample(self):
+        with self._lock:
+            self._prune_expired_unlocked()
+            return dict(stored_bundles=len(self._bundles),
+                        stored_payload_bytes=sum(b.size_bytes for b in self._bundles.values()),
+                        logical_slots=self._logical_slot_count_unlocked(),
+                        quorum_policy=self.quorum.policy)
+
+    def quorum_snapshot(self):
+        """Copy mutable signer indexes before concurrent contact scheduling."""
+        with self._lock:
+            return {k: replace(v, approvals=v.approvals.copy(), weights=v.weights.copy())
+                    for k,v in self._quorum_states.items()}
 
     def all(self) -> List[Bundle]:
         with self._lock:
@@ -431,7 +470,12 @@ class BundleStore:
         if bundle.bundle_id in self._bundles:
             return True
 
+        self._prune_expired_unlocked()
         meta = extract_meta(bundle)
+        if meta and meta.kind != "confirmation_order":
+            # Request-relative expiry travels in the existing bundle TTL.
+            meta = replace(meta, created_at=min(meta.created_at,
+                           bundle.created_at + bundle.ttl - self.quorum.deadline_s))
         if self.quorum.uses_auth_prune and meta is not None and meta.kind == "confirmation_order":
             if not verify_confirmation_certificate(bundle, self.quorum.certificate_verifier):
                 self.diagnostics["qae_rejected_forged_prunes"] += 1
@@ -450,11 +494,59 @@ class BundleStore:
             self.diagnostics["qae_tombstone_suppressions"] += 1
             return False
 
+        # Byte-only experiment. Plan every victim before committing any change.
+        if self.max_bytes and not self.max_bundles and meta and meta.kind in (
+                "transfer_order", "signed_transfer_order"):
+            states = self._quorum_states.copy()
+            old = states.get(meta.key)
+            updated = (replace(old, approvals=old.approvals.copy(), weights=old.weights.copy())
+                       if old else QuorumStateSlot(meta.order_id, meta.epoch, meta.requester,
+                                                   meta.created_at, meta.total_weight_units))
+            if not updated.merge(bundle, meta):
+                return False
+            states[meta.key] = updated
+            excess = sum(b.size_bytes for b in self._bundles.values()) + bundle.size_bytes - self.max_bytes
+            victims = []
+            if excess > 0:
+                transit = sorted((b for i,b in self._bundles.items()
+                                  if i not in self._bundle_state_keys and b.src != self.quorum.node),
+                                 key=lambda b: (b.created_at,b.bundle_id))
+                for b in transit:
+                    victims.append(b.bundle_id)
+                    excess -= b.size_bytes
+                    if excess <= 0:
+                        break
+            while excess > 0:
+                key, admit = self.quorum.select_victim_slot(states, None, len(states))
+                if not admit or key is None or key == meta.key:
+                    self.diagnostics["qae_admission_rejects"] += 1
+                    self.diagnostics["capacity_drops"] += 1
+                    return False
+                for b in states.pop(key).all_bundles():
+                    victims.append(b.bundle_id)
+                    excess -= b.size_bytes
+            for bid in victims:
+                self._remove_bundle_unlocked(bid)
+                self.diagnostics["capacity_drops"] += 1
+            self._quorum_states[meta.key] = updated
+            self._bundles[bundle.bundle_id] = bundle
+            self._bundle_state_keys[bundle.bundle_id] = meta.key
+            self._index_bundle_unlocked(bundle)
+            self._add_version += 1
+            self.diagnostics["bundles_saved"] += 1
+            self.diagnostics["qae_merges"] += int(old is not None)
+            self.new_bundle_event.set()
+            return True
+
         # In-place merge into an existing QuorumStateSlot uses zero extra slots.
         if (meta is not None and meta.kind in {"transfer_order", "signed_transfer_order"}
                 and meta.key in self._quorum_states):
             slot = self._quorum_states[meta.key]
-            slot.merge(bundle, meta)
+            if self.max_bytes and sum(b.size_bytes for b in self._bundles.values()) + bundle.size_bytes > self.max_bytes:
+                self.diagnostics["capacity_drops"] += 1
+                return False
+            if not slot.merge(bundle, meta):
+                return False
             self._bundles[bundle.bundle_id] = bundle
             self._bundle_state_keys[bundle.bundle_id] = meta.key
             self._index_bundle_unlocked(bundle)
@@ -486,7 +578,8 @@ class BundleStore:
                     self.diagnostics["capacity_drops"] += 1
                     continue
                 victim_key, admit = self.quorum.select_victim_slot(
-                    self._quorum_states, meta, self.max_bundles
+                    self._quorum_states, meta,
+                    max(0, self.max_bundles - (self._logical_slot_count_unlocked() - len(self._quorum_states)))
                 )
                 if not admit:
                     self.diagnostics["qae_admission_rejects"] += 1
